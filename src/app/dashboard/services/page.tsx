@@ -1085,7 +1085,7 @@ export default function ServicesPage() {
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Next Follow-up / Maintenance Date (Optional)
+                          Next Follow-up / Maintenance Date (Creates New Scheduled Lead)
                         </label>
                         <input
                           type="date"

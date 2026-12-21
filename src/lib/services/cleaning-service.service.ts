@@ -310,24 +310,70 @@ export async function updateServiceStatus(
     throw new Error("FORBIDDEN: Only Superadmin can reopen a finalized or cancelled service");
   }
 
-  const updated = await prisma.cleaningService.update({
-    where: { id },
-    data: {
-      status: input.status,
-      previousStatus: service.status,
-      statusReason: input.reason || null,
-      finalPrice: input.finalPrice !== undefined && input.finalPrice !== null ? input.finalPrice : service.finalPrice,
-      completionNotes: input.completionNotes || service.completionNotes,
-      beforePhotos: input.beforePhotos?.length ? input.beforePhotos : service.beforePhotos,
-      afterPhotos: input.afterPhotos?.length ? input.afterPhotos : service.afterPhotos,
-      materialsUsed: input.materialsUsed !== undefined ? input.materialsUsed : service.materialsUsed,
-      completedAt: input.status === ServiceStatus.COMPLETED ? new Date() : service.completedAt,
-      followUpDate: input.followUpDate ? new Date(input.followUpDate) : service.followUpDate,
-    },
-    include: {
-      customer: true,
-      assignedStaff: { select: { id: true, name: true, email: true, phone: true } },
-    },
+  const { updated, followUpService } = await prisma.$transaction(async (tx) => {
+    const updatedService = await tx.cleaningService.update({
+      where: { id },
+      data: {
+        status: input.status,
+        previousStatus: service.status,
+        statusReason: input.reason || null,
+        finalPrice: input.finalPrice !== undefined && input.finalPrice !== null ? input.finalPrice : service.finalPrice,
+        completionNotes: input.completionNotes || service.completionNotes,
+        beforePhotos: input.beforePhotos?.length ? input.beforePhotos : service.beforePhotos,
+        afterPhotos: input.afterPhotos?.length ? input.afterPhotos : service.afterPhotos,
+        materialsUsed: input.materialsUsed !== undefined ? input.materialsUsed : service.materialsUsed,
+        completedAt: input.status === ServiceStatus.COMPLETED ? new Date() : service.completedAt,
+        followUpDate: input.followUpDate ? new Date(input.followUpDate) : service.followUpDate,
+      },
+      include: {
+        customer: true,
+        assignedStaff: { select: { id: true, name: true, email: true, phone: true } },
+      },
+    });
+
+    let createdFollowUp = null;
+    if (input.status === ServiceStatus.COMPLETED && input.followUpDate) {
+      const config = await tx.companyConfig.upsert({
+        where: { id: "default" },
+        update: { nextServiceNumber: { increment: 1 } },
+        create: { id: "default", nextServiceNumber: 1002 },
+      });
+
+      const prefix = config.servicePrefix || "SRV-";
+      const nextNum = (config.nextServiceNumber || 1001) - 1;
+      const newServiceNumber = `${prefix}${String(nextNum).padStart(6, "0")}`;
+
+      createdFollowUp = await tx.cleaningService.create({
+        data: {
+          serviceNumber: newServiceNumber,
+          customerId: service.customerId,
+          customerName: service.customerName,
+          customerPhone: service.customerPhone,
+          customerEmail: service.customerEmail,
+          serviceAddress: service.serviceAddress,
+          propertyType: service.propertyType,
+          propertySize: service.propertySize,
+          locationId: service.locationId,
+          category: service.category,
+          customCategory: service.customCategory,
+          requirements: `Follow-up from ${service.serviceNumber}${input.completionNotes ? ` — ${input.completionNotes}` : service.requirements ? ` — ${service.requirements}` : ""}`,
+          scheduledDate: new Date(input.followUpDate),
+          timeSlot: service.timeSlot,
+          assignedStaffId: service.assignedStaffId,
+          createdById: caller.id,
+          status: ServiceStatus.SCHEDULED,
+          estimatedPrice: service.estimatedPrice,
+          billingStatus: ServiceBillingStatus.UNBILLED,
+          followUpNotes: `Auto-scheduled follow-up lead from ${service.serviceNumber}`,
+        },
+        include: {
+          customer: true,
+          assignedStaff: { select: { id: true, name: true, email: true, phone: true } },
+        },
+      });
+    }
+
+    return { updated: updatedService, followUpService: createdFollowUp };
   });
 
   await logAuditEvent({
@@ -340,10 +386,25 @@ export async function updateServiceStatus(
       status: input.status,
       reason: input.reason,
       completedAt: updated.completedAt,
+      followUpServiceNumber: followUpService?.serviceNumber || null,
     },
   });
 
-  return updated;
+  if (followUpService) {
+    await logAuditEvent({
+      userId: caller.id,
+      action: "AUTO_SCHEDULE_FOLLOWUP_SERVICE",
+      entityType: "CleaningService",
+      entityId: followUpService.id,
+      newState: {
+        serviceNumber: followUpService.serviceNumber,
+        sourceServiceNumber: service.serviceNumber,
+        scheduledDate: followUpService.scheduledDate,
+      },
+    });
+  }
+
+  return { ...updated, followUpService };
 }
 
 /**

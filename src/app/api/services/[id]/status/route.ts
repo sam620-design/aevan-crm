@@ -23,7 +23,11 @@ export async function POST(
     }
 
     const updated = await updateServiceStatus(user, params.id, parsed.data);
-    return NextResponse.json({ success: true, service: updated });
+    return NextResponse.json({
+      success: true,
+      service: updated,
+      followUpService: updated.followUpService || null,
+    });
   } catch (error: any) {
     console.error("Service status POST error:", error);
     const status = error.message?.includes("UNAUTHORIZED")
