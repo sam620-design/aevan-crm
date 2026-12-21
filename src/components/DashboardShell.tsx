@@ -415,7 +415,18 @@ export default function DashboardShell({
 
             {/* Logout in Drawer */}
             <div className="p-3 border-t border-slate-800 shrink-0">
-              <form action="/api/auth/logout" method="POST">
+              <form
+                action="/api/auth/logout"
+                method="POST"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await fetch("/api/auth/logout", {
+                    method: "POST",
+                    headers: { Accept: "application/json" },
+                  });
+                  window.location.href = "/login";
+                }}
+              >
                 <button
                   type="submit"
                   className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-medium text-red-400 bg-red-950/30 border border-red-900/40 active:bg-red-950/60"
@@ -471,7 +482,18 @@ export default function DashboardShell({
             </span>
           </div>
 
-          <form action="/api/auth/logout" method="POST">
+          <form
+            action="/api/auth/logout"
+            method="POST"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await fetch("/api/auth/logout", {
+                method: "POST",
+                headers: { Accept: "application/json" },
+              });
+              window.location.href = "/login";
+            }}
+          >
             <button
               type="submit"
               className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium text-slate-400 hover:text-red-300 hover:bg-red-950/40 border border-slate-800 transition-colors"
