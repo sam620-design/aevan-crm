@@ -27,6 +27,8 @@ export default async function PermissionsPage() {
         id: true,
         name: true,
         email: true,
+        phone: true,
+        address: true,
         role: true,
         isActive: true,
         createdAt: true,
@@ -136,27 +138,31 @@ export default async function PermissionsPage() {
     ];
   }
 
-  return (
-    <div className="space-y-6 sm:space-y-8 max-w-7xl">
-      {/* Policy Header */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm">
-        <div className="flex items-center gap-3 mb-1">
-          <div className="p-2 sm:p-2.5 bg-emerald-100 text-emerald-800 rounded-xl">
-            <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6" />
+    return (
+      <div className="space-y-5 max-w-7xl pb-12">
+        {/* Policy Header */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-emerald-100 text-emerald-800 rounded-xl shrink-0">
+              <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6" />
+            </div>
+            <div>
+              <h2 className="text-base sm:text-xl font-bold text-slate-900">
+                Users &amp; Permissions Control
+              </h2>
+              <p className="text-xs text-slate-500">
+                Create staff accounts, assign module permissions, control admin visibility, and review audit logs.
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-base sm:text-xl font-bold text-slate-900">
-              Global Permission Hierarchy & Control
-            </h2>
-            <p className="text-xs text-slate-500">
-              Superadmin exclusive root authority. Admins and Staff receive no implicit permissions.
-            </p>
-          </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold self-start sm:self-auto">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            Superadmin Root Active
+          </span>
         </div>
-      </div>
 
-      {/* Interactive Client Component for User Creation, Permission Assignment & Matrix */}
-      <PermissionsManagerClient initialUsers={users} initialAuditLogs={auditLogs} />
-    </div>
-  );
+        {/* Interactive Client Component for User Creation, Permission Assignment & Matrix */}
+        <PermissionsManagerClient initialUsers={users} initialAuditLogs={auditLogs} />
+      </div>
+    );
 }

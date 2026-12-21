@@ -17,7 +17,7 @@ import {
 interface UserItem {
   id: string;
   name: string;
-  email: string;
+  email: string | null;
   role: string;
   phone?: string | null;
 }
@@ -91,7 +91,8 @@ export default function StaffAccessManager({
   const filteredStaff = staffMembers.filter(
     (s) =>
       s.name.toLowerCase().includes(searchStaff.toLowerCase()) ||
-      s.email.toLowerCase().includes(searchStaff.toLowerCase())
+      (s.email || "").toLowerCase().includes(searchStaff.toLowerCase()) ||
+      (s.phone || "").toLowerCase().includes(searchStaff.toLowerCase())
   );
 
   // Helper to check if an active grant exists
