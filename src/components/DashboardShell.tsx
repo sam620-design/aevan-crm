@@ -54,11 +54,15 @@ interface MenuGroup {
 
 export default function DashboardShell({
   user,
+  companyBranding,
   children,
 }: {
   user: SessionUser;
+  companyBranding?: { companyName: string; brandName: string };
   children: React.ReactNode;
 }) {
+  const displayCompanyName = companyBranding?.companyName || "AEVAN Cleaning";
+  const displayBrandName = companyBranding?.brandName || "GOOD TOUCH";
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isSuper = user.role === "SUPERADMIN";
@@ -349,8 +353,8 @@ export default function DashboardShell({
               <Building2 className="w-4 h-4" />
             </div>
             <div>
-              <p className="font-bold text-white text-sm leading-tight">AEVAN CRM</p>
-              <p className="text-[10px] text-brand-400 font-medium">GOOD TOUCH</p>
+              <p className="font-bold text-white text-sm leading-tight">{displayCompanyName}</p>
+              <p className="text-[10px] text-brand-400 font-medium">{displayBrandName}</p>
             </div>
           </div>
         </div>
@@ -390,8 +394,8 @@ export default function DashboardShell({
                   <Building2 className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-white text-sm">AEVAN Cleaning</h3>
-                  <p className="text-[10px] text-brand-400">All Modules</p>
+                  <h3 className="font-bold text-white text-sm">{displayCompanyName}</h3>
+                  <p className="text-[10px] text-brand-400">{displayBrandName}</p>
                 </div>
               </div>
               <button
@@ -450,10 +454,10 @@ export default function DashboardShell({
             <Building2 className="w-5 h-5" />
           </div>
           <div className="overflow-hidden">
-            <h2 className="font-bold text-white text-base leading-tight tracking-tight">
-              AEVAN Cleaning
+            <h2 className="font-bold text-white text-base leading-tight tracking-tight truncate">
+              {displayCompanyName}
             </h2>
-            <p className="text-xs text-brand-400 font-medium">GOOD TOUCH Formulations</p>
+            <p className="text-xs text-brand-400 font-medium truncate">{displayBrandName}</p>
           </div>
         </div>
 
