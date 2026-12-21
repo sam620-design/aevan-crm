@@ -61,28 +61,6 @@ export default function ReportsPage() {
         </button>
       </div>
 
-      {/* Superadmin Full Unlocked Access Banner */}
-      <div className="bg-emerald-50/80 border border-emerald-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-emerald-100 text-emerald-800 rounded-xl shrink-0">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-xs sm:text-sm font-bold text-emerald-950">
-              Superadmin Intelligence Cockpit: 100% Unlocked Financial Visibility
-            </h2>
-            <p className="text-[11px] text-emerald-800 mt-0.5">
-              All financial ledgers, margins, revenue metrics, cost of goods, and receivables are 100% unlocked for your root account. No permissions required.
-            </p>
-          </div>
-        </div>
-
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-200/80 text-emerald-900 rounded-full text-[11px] font-black shrink-0">
-          <TrendingUp className="w-3.5 h-3.5" />
-          <span>Root Access Active</span>
-        </span>
-      </div>
-
       {/* Primary Financial Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">

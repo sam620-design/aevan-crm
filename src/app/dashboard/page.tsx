@@ -270,27 +270,6 @@ export default async function DashboardPage() {
           </Link>
         </div>
       </div>
-
-      {/* 4. Superadmin Full Control Confirmation Banner */}
-      <div className="bg-emerald-50/70 border border-emerald-200 rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row items-start gap-4">
-        <div className="p-3 bg-emerald-100 text-emerald-800 rounded-2xl shrink-0">
-          <ShieldCheck className="w-6 h-6" />
-        </div>
-        <div className="space-y-1.5 text-xs text-emerald-950">
-          <h3 className="text-sm font-bold text-emerald-900">
-            Superadmin Master Access Level: 100% Unlocked
-          </h3>
-          <p className="leading-relaxed text-emerald-800">
-            As Root Superadmin, you have full unrestricted access to all sensitive data including
-            product cost prices, profit margins, complete financial ledgers, accounts payable,
-            receivables, and user permissions. No permissions are required for Superadmin.
-          </p>
-          <p className="text-[11px] text-emerald-700 font-medium">
-            Strict security policies (zero implicit permissions) apply exclusively to Admin and
-            Staff accounts to ensure complete financial safety and segregation of duties.
-          </p>
-        </div>
-      </div>
     </div>
   );
 }

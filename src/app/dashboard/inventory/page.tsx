@@ -356,30 +356,6 @@ export default function InventoryPage() {
         </div>
       </div>
 
-      {/* Superadmin Full Authority Confirmation Banner */}
-      <div className="bg-emerald-50/90 border border-emerald-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-emerald-100 text-emerald-800 rounded-xl shrink-0">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-xs sm:text-sm font-bold text-emerald-950">
-              Root Authority: 100% Unlocked Inventory & Financial Control
-            </h2>
-            <p className="text-[11px] text-emerald-800 mt-0.5">
-              Cost prices, profit margins, and warehouse allocation are fully unlocked for your account. No special permissions required.
-            </p>
-          </div>
-        </div>
-
-        {marginsVisible && (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-200/80 text-emerald-900 rounded-full text-[11px] font-black shrink-0">
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>Profit Margins Active</span>
-          </span>
-        )}
-      </div>
-
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
