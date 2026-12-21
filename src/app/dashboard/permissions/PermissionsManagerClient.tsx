@@ -16,13 +16,24 @@ import StaffAccessManager from "./StaffAccessManager";
 
 const MODULES = [
   "DASHBOARD",
+  "SERVICES",
   "CUSTOMERS",
+  "PRICE_LISTS",
+  "QUOTATIONS",
   "ORDERS",
   "SALES",
-  "QUOTATIONS",
-  "SERVICES",
   "PAYMENTS",
   "CUSTOMER_LEDGER",
+  "RECEIVABLES",
+  "SUPPLIERS",
+  "PURCHASE_ORDERS",
+  "GOODS_RECEIPTS",
+  "SUPPLIER_BILLS",
+  "PURCHASE_RETURNS",
+  "SUPPLIER_PAYMENTS",
+  "SUPPLIER_LEDGER",
+  "ACCOUNTS_PAYABLE",
+  "EXPENSES",
   "INVENTORY",
   "INVENTORY_OUTWARD",
   "STOCK_TRANSFERS",
@@ -33,14 +44,10 @@ const MODULES = [
   "COMPANY_CONFIG",
 ];
 
-const ACTIONS = [
-  "VIEW",
-  "CREATE",
-  "EDIT",
-  "DELETE",
-  "APPROVE",
+const CORE_ACTIONS = ["VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "ASSIGN"];
+
+const EXTRA_ACTIONS = [
   "REJECT",
-  "ASSIGN",
   "REOPEN",
   "CHANGE_PRICE",
   "APPLY_DISCOUNT",
@@ -64,6 +71,56 @@ const ACTIONS = [
   "EXPORT_DATA",
 ];
 
+const PRESET_BUNDLES: { label: string; scope: string; pairs: [string, string][] }[] = [
+  {
+    label: "Field Staff",
+    scope: "OWN",
+    pairs: [
+      ["SERVICES", "VIEW"],
+      ["SERVICES", "CREATE"],
+      ["SERVICES", "EDIT"],
+      ["CUSTOMERS", "VIEW"],
+      ["CUSTOMERS", "CREATE"],
+      ["SALES", "VIEW"],
+      ["SALES", "CREATE"],
+      ["INVENTORY", "VIEW"],
+    ],
+  },
+  {
+    label: "Sales & Billing",
+    scope: "ASSIGNED",
+    pairs: [
+      ["DASHBOARD", "VIEW"],
+      ["CUSTOMERS", "VIEW"],
+      ["CUSTOMERS", "CREATE"],
+      ["CUSTOMERS", "EDIT"],
+      ["QUOTATIONS", "VIEW"],
+      ["QUOTATIONS", "CREATE"],
+      ["ORDERS", "VIEW"],
+      ["ORDERS", "CREATE"],
+      ["SALES", "VIEW"],
+      ["SALES", "CREATE"],
+      ["PAYMENTS", "VIEW"],
+      ["PAYMENTS", "RECORD_PAYMENT"],
+      ["RECEIVABLES", "VIEW"],
+    ],
+  },
+  {
+    label: "Inventory & Dispatch",
+    scope: "ALL",
+    pairs: [
+      ["INVENTORY", "VIEW"],
+      ["INVENTORY", "MANAGE_INVENTORY"],
+      ["INVENTORY_OUTWARD", "VIEW"],
+      ["INVENTORY_OUTWARD", "CREATE_OUTWARD"],
+      ["INVENTORY_OUTWARD", "EDIT"],
+      ["STOCK_TRANSFERS", "VIEW"],
+      ["STOCK_TRANSFERS", "CREATE"],
+      ["STOCK_TRANSFERS", "TRANSFER_STOCK"],
+    ],
+  },
+];
+
 const SCOPES = ["OWN", "ASSIGNED", "ALL"];
 
 export default function PermissionsManagerClient({
@@ -75,20 +132,23 @@ export default function PermissionsManagerClient({
 }) {
   const router = useRouter();
 
-  // Create User Form State
+  // Create Staff Form State
   const [userName, setUserName] = useState("");
+  const [userPhone, setUserPhone] = useState("");
+  const [userAddress, setUserAddress] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [userPassword, setUserPassword] = useState("");
   const [userRole, setUserRole] = useState("STAFF");
   const [creatingUser, setCreatingUser] = useState(false);
 
-  // Grant Permission Form State
+  // Grant Permission Form State (Multi-Select)
   const [selectedUserId, setSelectedUserId] = useState(
     initialUsers.find((u) => u.role !== "SUPERADMIN")?.id || ""
   );
-  const [selectedModule, setSelectedModule] = useState(MODULES[1]);
-  const [selectedAction, setSelectedAction] = useState(ACTIONS[0]);
   const [selectedScope, setSelectedScope] = useState(SCOPES[0]);
+  const [selectedPairs, setSelectedPairs] = useState<Record<string, boolean>>({});
+  const [moduleSearch, setModuleSearch] = useState("");
+  const [showExtraActions, setShowExtraActions] = useState(false);
   const [auditReason, setAuditReason] = useState("");
   const [grantingPermission, setGrantingPermission] = useState(false);
 
@@ -106,7 +166,9 @@ export default function PermissionsManagerClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: userName.trim(),
-          email: userEmail.trim(),
+          phone: userPhone.trim(),
+          address: userAddress.trim(),
+          email: userEmail.trim() || null,
           password: userPassword,
           role: userRole,
         }),
@@ -117,13 +179,15 @@ export default function PermissionsManagerClient({
         const detailText = Array.isArray(data.details) && data.details.length > 0
           ? `: ${data.details.map((d: any) => `${d.path?.join(".") || "field"} (${d.message})`).join(", ")}`
           : "";
-        setMessage({ type: "error", text: `${data.error || "Failed to create user."}${detailText}` });
+        setMessage({ type: "error", text: `${data.error || "Failed to create staff."}${detailText}` });
         setCreatingUser(false);
         return;
       }
 
-      setMessage({ type: "success", text: `User ${userName} created successfully.` });
+      setMessage({ type: "success", text: `Staff ${userName} created successfully.` });
       setUserName("");
+      setUserPhone("");
+      setUserAddress("");
       setUserEmail("");
       setUserPassword("");
       router.refresh();
@@ -134,10 +198,52 @@ export default function PermissionsManagerClient({
     }
   }
 
+  function pairKey(mod: string, act: string) {
+    return `${mod}::${act}`;
+  }
+
+  function togglePair(mod: string, act: string) {
+    const key = pairKey(mod, act);
+    setSelectedPairs((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function toggleModuleCore(mod: string, selectAll: boolean) {
+    setSelectedPairs((prev) => {
+      const next = { ...prev };
+      CORE_ACTIONS.forEach((act) => {
+        next[pairKey(mod, act)] = selectAll;
+      });
+      return next;
+    });
+  }
+
+  function applyPreset(preset: { label: string; scope: string; pairs: [string, string][] }) {
+    const next: Record<string, boolean> = {};
+    preset.pairs.forEach(([m, a]) => {
+      next[pairKey(m, a)] = true;
+    });
+    setSelectedPairs(next);
+    setSelectedScope(preset.scope);
+    if (!auditReason.trim()) {
+      setAuditReason(`Applied ${preset.label} permission preset`);
+    }
+  }
+
+  const activeItems = Object.entries(selectedPairs)
+    .filter(([, checked]) => checked)
+    .map(([key]) => {
+      const [mod, act] = key.split("::");
+      return { module: mod, action: act, scope: selectedScope };
+    });
+
   async function handleGrantPermission(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedUserId) {
       setMessage({ type: "error", text: "Please select a target user." });
+      return;
+    }
+    if (activeItems.length === 0) {
+      setMessage({ type: "error", text: "Please check at least one module action to grant." });
       return;
     }
     if (!auditReason.trim() || auditReason.trim().length < 5) {
@@ -157,24 +263,23 @@ export default function PermissionsManagerClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetUserId: selectedUserId,
-          module: selectedModule,
-          action: selectedAction,
-          scope: selectedScope,
-          reason: auditReason,
+          items: activeItems,
+          reason: auditReason.trim(),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        setMessage({ type: "error", text: data.error || "Failed to grant permission." });
+        setMessage({ type: "error", text: data.error || "Failed to grant permissions." });
         setGrantingPermission(false);
         return;
       }
 
       setMessage({
         type: "success",
-        text: `Permission ${selectedAction} on ${selectedModule} (${selectedScope}) recorded!`,
+        text: `${data.count || activeItems.length} permission(s) granted/updated with scope ${selectedScope}!`,
       });
+      setSelectedPairs({});
       setAuditReason("");
       router.refresh();
     } catch {
@@ -313,36 +418,67 @@ export default function PermissionsManagerClient({
           <div className="flex items-center gap-2 mb-3">
             <UserPlus className="w-5 h-5 text-slate-700" />
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              Create New System User
+              Create New Staff
             </h3>
           </div>
           <p className="text-xs text-slate-500 mb-4">
-            Admins and Staff are created with <strong>zero permissions</strong> by default.
+            Staff and Admins are created with <strong>zero permissions</strong> by default.
           </p>
 
           <form onSubmit={handleCreateUser} className="space-y-3.5 sm:space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={userName}
+                  onChange={(e) => setUserName(e.target.value)}
+                  placeholder="e.g. Rahul Kumar"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  required
+                  minLength={10}
+                  value={userPhone}
+                  onChange={(e) => setUserPhone(e.target.value)}
+                  placeholder="e.g. +91-9876543210"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Full Name
+                Address
               </label>
               <input
                 type="text"
                 required
-                minLength={2}
-                value={userName}
-                onChange={(e) => setUserName(e.target.value)}
-                placeholder="e.g. Rahul Kumar"
+                minLength={3}
+                value={userAddress}
+                onChange={(e) => setUserAddress(e.target.value)}
+                placeholder="e.g. Bihar Sharif, Nalanda, Bihar"
                 className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Email Address
+                Email Address <span className="text-slate-400 font-normal">(Optional)</span>
               </label>
               <input
                 type="email"
-                required
                 value={userEmail}
                 onChange={(e) => setUserEmail(e.target.value)}
                 placeholder="staff@aevancleaning.com"
@@ -386,75 +522,48 @@ export default function PermissionsManagerClient({
               disabled={creatingUser}
               className="w-full py-3 sm:py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 shadow"
             >
-              {creatingUser ? "Creating Account..." : "Create Account"}
+              {creatingUser ? "Creating Staff..." : "Create Staff"}
             </button>
           </form>
         </div>
 
-        {/* Form 2: Grant / Modify Fine-Grained Permission */}
+        {/* Form 2: Grant / Modify Fine-Grained Permission (Multi-Select & Presets) */}
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm">
-          <div className="flex items-center gap-2 mb-3">
-            <ShieldPlus className="w-5 h-5 text-brand-700" />
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              Grant / Modify Permission
-            </h3>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2">
+              <ShieldPlus className="w-5 h-5 text-brand-700" />
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                Grant / Modify Permission
+              </h3>
+            </div>
+            {activeItems.length > 0 && (
+              <span className="px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 text-[11px] font-bold">
+                {activeItems.length} selected
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-500 mb-4">
-            Every permission grant requires an audit reason and is enforced on the server.
+            Use a quick preset or check multiple modules &amp; actions to assign all at once.
           </p>
 
-          <form onSubmit={handleGrantPermission} className="space-y-3.5 sm:space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Target User
-              </label>
-              <select
-                value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
-              >
-                {initialUsers
-                  .filter((u) => u.role !== "SUPERADMIN")
-                  .map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} ({u.email}) — [{u.role}]
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
-              <div>
+          <form onSubmit={handleGrantPermission} className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Module
+                  Target Staff / Admin
                 </label>
                 <select
-                  value={selectedModule}
-                  onChange={(e) => setSelectedModule(e.target.value)}
-                  className="w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
+                  value={selectedUserId}
+                  onChange={(e) => setSelectedUserId(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
                 >
-                  {MODULES.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Action
-                </label>
-                <select
-                  value={selectedAction}
-                  onChange={(e) => setSelectedAction(e.target.value)}
-                  className="w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
-                >
-                  {ACTIONS.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
+                  {initialUsers
+                    .filter((u) => u.role !== "SUPERADMIN")
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.email || u.phone || "No email"}) — [{u.role}]
+                      </option>
+                    ))}
                 </select>
               </div>
 
@@ -465,7 +574,7 @@ export default function PermissionsManagerClient({
                 <select
                   value={selectedScope}
                   onChange={(e) => setSelectedScope(e.target.value)}
-                  className="w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-brand-600"
                 >
                   {SCOPES.map((s) => (
                     <option key={s} value={s}>
@@ -476,26 +585,153 @@ export default function PermissionsManagerClient({
               </div>
             </div>
 
+            {/* Quick Presets */}
+            <div>
+              <span className="block text-[11px] font-semibold text-slate-500 mb-1.5">
+                Quick Presets:
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {PRESET_BUNDLES.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-brand-50 hover:text-brand-700 text-slate-700 text-[11px] font-semibold border border-slate-200 transition-colors"
+                  >
+                    + {preset.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSelectedPairs({})}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-red-50 hover:text-red-700 text-slate-500 text-[11px] font-semibold border border-slate-200 transition-colors"
+                >
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            {/* Module Filter & Extra Actions Toggle */}
+            <div className="flex items-center justify-between gap-2">
+              <input
+                type="text"
+                value={moduleSearch}
+                onChange={(e) => setModuleSearch(e.target.value)}
+                placeholder="Filter modules (e.g. SERVICES, SALES, INVENTORY)..."
+                className="flex-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+              />
+              <button
+                type="button"
+                onClick={() => setShowExtraActions((v) => !v)}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
+              >
+                {showExtraActions ? "Core Actions Only" : "+ Advanced Actions"}
+              </button>
+            </div>
+
+            {/* Multi-select Module x Action Matrix */}
+            <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
+              {MODULES.filter((m) =>
+                m.toLowerCase().includes(moduleSearch.trim().toLowerCase())
+              ).map((mod) => {
+                const visibleActions = showExtraActions
+                  ? [...CORE_ACTIONS, ...EXTRA_ACTIONS]
+                  : CORE_ACTIONS;
+                const allCoreChecked = CORE_ACTIONS.every(
+                  (act) => selectedPairs[pairKey(mod, act)]
+                );
+                const existingPerms = (selectedUser?.permissions || []).filter(
+                  (p: any) => p.module === mod
+                );
+
+                return (
+                  <div key={mod} className="p-2.5 space-y-1.5 bg-white">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-bold text-slate-800 truncate">
+                          {mod}
+                        </span>
+                        {existingPerms.length > 0 && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                            {existingPerms.length} active
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleModuleCore(mod, !allCoreChecked)}
+                        className="text-[10px] font-semibold text-brand-700 hover:underline shrink-0"
+                      >
+                        {allCoreChecked ? "Unselect Core" : "Select Core"}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {visibleActions.map((act) => {
+                        const checked = !!selectedPairs[pairKey(mod, act)];
+                        const alreadyHas = existingPerms.some((p: any) => p.action === act);
+                        return (
+                          <label
+                            key={act}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer select-none transition-colors ${
+                              checked
+                                ? "bg-brand-700 text-white border-brand-700"
+                                : alreadyHas
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                                  : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => togglePair(mod, act)}
+                              className="sr-only"
+                            />
+                            <span>{act}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Mandatory Audit Reason
               </label>
+              <div className="flex flex-wrap gap-1.5 mb-1.5">
+                {["Standard role onboarding", "Operational access update"].map((quickReason) => (
+                  <button
+                    key={quickReason}
+                    type="button"
+                    onClick={() => setAuditReason(quickReason)}
+                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] text-slate-600 font-medium"
+                  >
+                    {quickReason}
+                  </button>
+                ))}
+              </div>
               <input
                 type="text"
                 required
+                minLength={5}
                 value={auditReason}
                 onChange={(e) => setAuditReason(e.target.value)}
-                placeholder="e.g. Field dispatch lead for Nalanda district"
-                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-xs focus:outline-none focus:border-brand-600"
+                placeholder="e.g. Field dispatch lead for Nalanda district (min 5 chars)"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
               />
             </div>
 
             <button
               type="submit"
-              disabled={grantingPermission}
+              disabled={grantingPermission || activeItems.length === 0}
               className="w-full py-3 sm:py-2.5 px-4 bg-brand-700 hover:bg-brand-600 text-white rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 shadow"
             >
-              {grantingPermission ? "Saving Permission..." : "Authorize & Record Permission"}
+              {grantingPermission
+                ? "Saving Permissions..."
+                : `Authorize & Record (${activeItems.length}) Permission${activeItems.length === 1 ? "" : "s"}`}
             </button>
           </form>
         </div>

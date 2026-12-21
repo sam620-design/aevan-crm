@@ -19,6 +19,20 @@ const grantPermissionSchema = z.object({
   reason: z.string().min(5, "Mandatory audit reason must be provided (min 5 characters)"),
 });
 
+const bulkGrantPermissionSchema = z.object({
+  targetUserId: z.string().uuid(),
+  items: z
+    .array(
+      z.object({
+        module: z.nativeEnum(ModuleName),
+        action: z.nativeEnum(ActionName),
+        scope: z.nativeEnum(DataScope).default(DataScope.OWN),
+      })
+    )
+    .min(1, "Select at least one module and action to grant"),
+  reason: z.string().min(5, "Mandatory audit reason must be provided (min 5 characters)"),
+});
+
 const revokePermissionSchema = z.object({
   targetUserId: z.string().uuid(),
   module: z.nativeEnum(ModuleName),
@@ -77,6 +91,94 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
+
+    // Support both bulk permission assignment (`items`) and single-permission assignment
+    if (Array.isArray(body?.items)) {
+      const bulkParse = bulkGrantPermissionSchema.safeParse(body);
+      if (!bulkParse.success) {
+        return NextResponse.json(
+          { error: "Validation failed", details: bulkParse.error.errors },
+          { status: 400 }
+        );
+      }
+
+      const { targetUserId, items, reason } = bulkParse.data;
+      const targetUser = await prisma.user.findUnique({ where: { id: targetUserId } });
+      if (!targetUser) {
+        return NextResponse.json({ error: "Target user not found" }, { status: 404 });
+      }
+      if (targetUser.role === "SUPERADMIN") {
+        return NextResponse.json(
+          { error: "Superadmin inherently possesses all permissions; cannot assign individual permission records." },
+          { status: 400 }
+        );
+      }
+
+      const results = await prisma.$transaction(async (tx) => {
+        const updatedList = [];
+        for (const item of items) {
+          const existing = await tx.permission.findUnique({
+            where: {
+              userId_module_action: {
+                userId: targetUserId,
+                module: item.module,
+                action: item.action,
+              },
+            },
+          });
+
+          let changeType: PermissionChangeType = PermissionChangeType.GRANT;
+          let previousScope: DataScope | null = null;
+          let perm;
+
+          if (existing) {
+            changeType = PermissionChangeType.MODIFY;
+            previousScope = existing.scope;
+            perm = await tx.permission.update({
+              where: { id: existing.id },
+              data: {
+                scope: item.scope,
+                grantedById: currentUser.id,
+                grantedAt: new Date(),
+              },
+            });
+          } else {
+            perm = await tx.permission.create({
+              data: {
+                userId: targetUserId,
+                module: item.module,
+                action: item.action,
+                scope: item.scope,
+                grantedById: currentUser.id,
+              },
+            });
+          }
+
+          await tx.permissionAuditLog.create({
+            data: {
+              targetUserId,
+              changedById: currentUser.id,
+              module: item.module,
+              action: item.action,
+              previousScope,
+              newScope: item.scope,
+              changeType,
+              reason,
+            },
+          });
+
+          updatedList.push(perm);
+        }
+        return updatedList;
+      });
+
+      return NextResponse.json({
+        success: true,
+        count: results.length,
+        permissions: results,
+      });
+    }
+
     const parseResult = grantPermissionSchema.safeParse(body);
 
     if (!parseResult.success) {

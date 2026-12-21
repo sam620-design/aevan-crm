@@ -7,10 +7,11 @@ import { Role } from "@prisma/client";
 
 const createUserSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters"),
-  email: z.string().trim().email("Invalid email address"),
+  email: z.string().trim().email("Invalid email address").optional().nullable().or(z.literal("")),
   password: z.string().min(6, "Password must be at least 6 characters"),
-  phone: z.string().trim().optional(),
-  role: z.enum([Role.ADMIN, Role.STAFF]),
+  phone: z.string().trim().min(10, "Phone number must be at least 10 digits"),
+  address: z.string().trim().min(3, "Address must be at least 3 characters"),
+  role: z.enum([Role.ADMIN, Role.STAFF]).default(Role.STAFF),
 });
 
 export async function GET() {
@@ -33,6 +34,7 @@ export async function GET() {
         name: true,
         email: true,
         phone: true,
+        address: true,
         role: true,
         isActive: true,
         createdAt: true,
@@ -74,14 +76,17 @@ export async function POST(request: Request) {
       );
     }
 
-    const { name, email, password, phone, role } = parseResult.data;
+    const { name, email, password, phone, address, role } = parseResult.data;
+    const normalizedEmail = email && email.trim() ? email.toLowerCase().trim() : null;
 
-    const existing = await prisma.user.findUnique({
-      where: { email: email.toLowerCase().trim() },
-    });
+    if (normalizedEmail) {
+      const existing = await prisma.user.findUnique({
+        where: { email: normalizedEmail },
+      });
 
-    if (existing) {
-      return NextResponse.json({ error: "A user with this email already exists" }, { status: 409 });
+      if (existing) {
+        return NextResponse.json({ error: "A user with this email already exists" }, { status: 409 });
+      }
     }
 
     const passwordHash = await hashPassword(password);
@@ -89,9 +94,10 @@ export async function POST(request: Request) {
     const newUser = await prisma.user.create({
       data: {
         name,
-        email: email.toLowerCase().trim(),
+        email: normalizedEmail,
         passwordHash,
-        phone: phone || null,
+        phone,
+        address,
         role,
         isActive: true,
       },
@@ -100,6 +106,7 @@ export async function POST(request: Request) {
         name: true,
         email: true,
         phone: true,
+        address: true,
         role: true,
         isActive: true,
         createdAt: true,

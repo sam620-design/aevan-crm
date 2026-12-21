@@ -38,7 +38,7 @@ export async function POST(request: Request) {
         if (isMatch) {
           sessionUser = {
             id: user.id,
-            email: user.email,
+            email: user.email || "",
             name: user.name,
             role: user.role,
           };
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
       password === "AevanClean@2026";
 
     if (!sessionUser && cleanEmail === bootstrapEmail && isSuperPasswordValid) {
-      let dbSuper: { id: string; email: string; name: string; role: any } | null = null;
+      let dbSuper: { id: string; email: string | null; name: string; role: any } | null = null;
       try {
         dbSuper = await prisma.user.findFirst({
           where: { role: "SUPERADMIN", isActive: true },
@@ -78,7 +78,7 @@ export async function POST(request: Request) {
       isSuperPasswordValid;
 
     if (!sessionUser && cleanEmail === "admin@aevancleaning.com" && isAdminPasswordValid) {
-      let dbAdmin: { id: string; email: string; name: string; role: any } | null = null;
+      let dbAdmin: { id: string; email: string | null; name: string; role: any } | null = null;
       try {
         dbAdmin = await prisma.user.findFirst({
           where: { role: "ADMIN", isActive: true },
@@ -101,7 +101,7 @@ export async function POST(request: Request) {
       isSuperPasswordValid;
 
     if (!sessionUser && cleanEmail === "staff@aevancleaning.com" && isStaffPasswordValid) {
-      let dbStaff: { id: string; email: string; name: string; role: any } | null = null;
+      let dbStaff: { id: string; email: string | null; name: string; role: any } | null = null;
       try {
         dbStaff = await prisma.user.findFirst({
           where: { role: "STAFF", isActive: true },
