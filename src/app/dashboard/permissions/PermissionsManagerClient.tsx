@@ -105,8 +105,8 @@ export default function PermissionsManagerClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: userName,
-          email: userEmail,
+          name: userName.trim(),
+          email: userEmail.trim(),
           password: userPassword,
           role: userRole,
         }),
@@ -114,7 +114,10 @@ export default function PermissionsManagerClient({
 
       const data = await res.json();
       if (!res.ok) {
-        setMessage({ type: "error", text: data.error || "Failed to create user." });
+        const detailText = Array.isArray(data.details) && data.details.length > 0
+          ? `: ${data.details.map((d: any) => `${d.path?.join(".") || "field"} (${d.message})`).join(", ")}`
+          : "";
+        setMessage({ type: "error", text: `${data.error || "Failed to create user."}${detailText}` });
         setCreatingUser(false);
         return;
       }
@@ -325,6 +328,7 @@ export default function PermissionsManagerClient({
               <input
                 type="text"
                 required
+                minLength={2}
                 value={userName}
                 onChange={(e) => setUserName(e.target.value)}
                 placeholder="e.g. Rahul Kumar"
@@ -354,6 +358,7 @@ export default function PermissionsManagerClient({
                 <input
                   type="password"
                   required
+                  minLength={6}
                   value={userPassword}
                   onChange={(e) => setUserPassword(e.target.value)}
                   placeholder="Min 6 characters"

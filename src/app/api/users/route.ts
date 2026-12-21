@@ -6,10 +6,10 @@ import { prisma } from "@/lib/prisma";
 import { Role } from "@prisma/client";
 
 const createUserSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
-  password: z.string().min(6),
-  phone: z.string().optional(),
+  name: z.string().trim().min(2, "Name must be at least 2 characters"),
+  email: z.string().trim().email("Invalid email address"),
+  password: z.string().min(6, "Password must be at least 6 characters"),
+  phone: z.string().trim().optional(),
   role: z.enum([Role.ADMIN, Role.STAFF]),
 });
 
