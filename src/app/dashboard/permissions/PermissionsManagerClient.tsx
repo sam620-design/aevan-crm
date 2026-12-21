@@ -671,8 +671,11 @@ export default function PermissionsManagerClient({
                         const checked = !!selectedPairs[pairKey(mod, act)];
                         const alreadyHas = existingPerms.some((p: any) => p.action === act);
                         return (
-                          <label
+                          <button
                             key={act}
+                            type="button"
+                            aria-pressed={checked}
+                            onClick={() => togglePair(mod, act)}
                             className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer select-none transition-colors ${
                               checked
                                 ? "bg-brand-700 text-white border-brand-700"
@@ -681,14 +684,8 @@ export default function PermissionsManagerClient({
                                   : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                             }`}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => togglePair(mod, act)}
-                              className="sr-only"
-                            />
                             <span>{act}</span>
-                          </label>
+                          </button>
                         );
                       })}
                     </div>
