@@ -92,47 +92,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* 1. Executive Welcome & Master Authority Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-brand-950 to-slate-900 rounded-3xl p-6 sm:p-8 text-white border border-brand-800/40 shadow-xl relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-600/40 text-emerald-300 text-xs font-bold mb-3">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>
-                {isSuper
-                  ? "Root Authority Active • Full Unrestricted Master Control"
-                  : `${user?.role} Policy Active`}
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Welcome back, {user?.name}
-            </h1>
-            <p className="text-slate-300 text-sm mt-1 max-w-xl leading-relaxed">
-              AEVAN Cleaning Operating System. All 15 modules, financial ledgers, margins & stock
-              operations are active and running on live PostgreSQL.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {isSuper ? (
-              <Link
-                href="/dashboard/permissions"
-                className="inline-flex items-center gap-2 px-5 py-3 bg-brand-700 hover:bg-brand-600 active:scale-95 text-white font-bold rounded-2xl text-xs transition-all shadow-lg border border-brand-500/30"
-              >
-                <ShieldAlert className="w-4 h-4" />
-                <span>Manage Permissions</span>
-              </Link>
-            ) : (
-              <div className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-800 text-slate-300 rounded-xl text-xs border border-slate-700">
-                <Lock className="w-4 h-4 text-amber-400" />
-                <span>Superadmin Governed</span>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Real-Time Unlocked Financial & Operational Metric Cards */}
+      {/* Real-Time Financial & Operational Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">

@@ -522,11 +522,9 @@ export default function DashboardShell({
           </div>
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <p className="text-xs text-slate-500">Security Access Level</p>
-              <p className="text-xs font-bold text-emerald-700 uppercase tracking-wide">
-                {user.role === "SUPERADMIN"
-                  ? "Root Superadmin • 100% Unlocked (Zero Restrictions)"
-                  : `${user.role} (Explicit Permissions Only)`}
+              <p className="text-xs text-slate-500">{user.name}</p>
+              <p className="text-xs font-bold text-slate-700 tracking-wide">
+                {user.role}
               </p>
             </div>
           </div>
