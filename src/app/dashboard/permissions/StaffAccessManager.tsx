@@ -220,11 +220,11 @@ export default function StaffAccessManager({
               <Users className="w-5 h-5" />
             </span>
             <h3 className="text-base sm:text-lg font-bold text-slate-900">
-              Admin-to-Staff Data Visibility & Supervision Control
+              Which Staff Can Each Manager See?
             </h3>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Superadmin explicitly governs which Staff members&apos; Services and operational records each Admin can view or manage.
+            Choose which Staff members&apos; cleaning jobs each Manager (Admin) is allowed to view or assign.
           </p>
         </div>
 

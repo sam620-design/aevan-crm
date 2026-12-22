@@ -116,18 +116,18 @@ const EXTRA_ACTIONS = [
 const SCOPE_OPTIONS = [
   {
     value: "OWN",
-    title: "OWN",
-    desc: "Only records created by this user",
+    title: "Only Their Own",
+    desc: "Can only see work they created",
   },
   {
     value: "ASSIGNED",
-    title: "ASSIGNED",
-    desc: "Created by or assigned to this user",
+    title: "Own + Assigned",
+    desc: "Work they created or got assigned",
   },
   {
     value: "ALL",
-    title: "ALL",
-    desc: "All company records in this module",
+    title: "Everything",
+    desc: "Can see all company records",
   },
 ];
 
@@ -526,10 +526,10 @@ export default function PermissionsManagerClient({
       {/* Navigation Tabs */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm flex flex-wrap gap-1">
         {[
-          { id: "users" as TabId, label: "Staff & Users", icon: Users },
-          { id: "permissions" as TabId, label: "Assign Permissions", icon: ShieldPlus },
-          { id: "staff-access" as TabId, label: "Admin-to-Staff Access", icon: Eye },
-          { id: "audit" as TabId, label: "Audit Log", icon: History },
+          { id: "users" as TabId, label: "Staff & Managers", icon: Users },
+          { id: "permissions" as TabId, label: "Give Permissions", icon: ShieldPlus },
+          { id: "staff-access" as TabId, label: "Who Sees Whom", icon: Eye },
+          { id: "audit" as TabId, label: "Change History", icon: History },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -858,7 +858,7 @@ export default function PermissionsManagerClient({
 
                 <div className="lg:col-span-7">
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    2. Data Visibility Scope (How much data can they access?)
+                    2. How Much Can They See?
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {SCOPE_OPTIONS.map((opt) => {
@@ -1055,7 +1055,7 @@ export default function PermissionsManagerClient({
                     <div className="sm:col-span-8 space-y-1.5">
                       <div className="flex items-center justify-between flex-wrap gap-1">
                         <label className="text-xs font-bold text-slate-700">
-                          4. Audit Reason (Required)
+                          4. Reason for Change (Required)
                         </label>
                         <div className="flex flex-wrap gap-1.5">
                           {["Standard role onboarding", "Operational access update"].map(
@@ -1198,10 +1198,10 @@ export default function PermissionsManagerClient({
               <History className="w-5 h-5 text-slate-700" />
               <div>
                 <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                  Permission Audit Trail
+                  History of Permission Changes
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Tamper-evident log of all permission grants, modifications, and revocations.
+                  Record of who gave, changed, or removed permissions and why.
                 </p>
               </div>
             </div>

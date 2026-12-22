@@ -71,13 +71,13 @@ export default function DashboardShell({
   const staffGroups: MenuGroup[] = [
     {
       id: "services",
-      label: "Cleaning Services",
+      label: "Cleaning Jobs",
       href: "/dashboard/services",
       icon: Sparkles,
     },
     {
       id: "sales",
-      label: "Sales",
+      label: "Bills & Sales",
       href: "/dashboard/sales",
       icon: Receipt,
     },
@@ -86,83 +86,82 @@ export default function DashboardShell({
   const fullGroups: MenuGroup[] = [
     {
       id: "dashboard",
-      label: "Dashboard",
+      label: "Home",
       href: "/dashboard",
       icon: LayoutDashboard,
     },
     {
       id: "services",
-      label: "Cleaning Services",
+      label: "Cleaning Jobs",
       href: "/dashboard/services",
       icon: Sparkles,
     },
     {
       id: "sales-group",
-      label: "Sales & Customers",
+      label: "Customers & Sales",
       icon: ShoppingCart,
       children: [
         { label: "Customers", href: "/dashboard/customers", icon: Users },
-        { label: "Quotations", href: "/dashboard/quotations", icon: FileText },
-        { label: "Sales Orders", href: "/dashboard/orders", icon: ShoppingCart },
-        { label: "Sales Invoices", href: "/dashboard/sales", icon: Receipt },
-        { label: "Customer Payments", href: "/dashboard/payments", icon: CreditCard },
-        { label: "Customer Ledger", href: "/dashboard/ledger", icon: BookOpen },
-        { label: "Receivables & Aging", href: "/dashboard/receivables", icon: CircleDollarSign },
+        { label: "Price Quotes", href: "/dashboard/quotations", icon: FileText },
+        { label: "Customer Orders", href: "/dashboard/orders", icon: ShoppingCart },
+        { label: "Bills & Sales", href: "/dashboard/sales", icon: Receipt },
+        { label: "Money Received", href: "/dashboard/payments", icon: CreditCard },
+        { label: "Customer Account Book", href: "/dashboard/ledger", icon: BookOpen },
+        { label: "Pending Money (Due)", href: "/dashboard/receivables", icon: CircleDollarSign },
       ],
     },
     {
       id: "purchases-group",
-      label: "Purchases & Suppliers",
+      label: "Buying & Vendors",
       icon: Truck,
       children: [
-        { label: "Suppliers", href: "/dashboard/suppliers", icon: Truck },
-        { label: "Purchase Orders", href: "/dashboard/purchases/orders", icon: ShoppingBag },
-        { label: "Goods Receiving (GRN)", href: "/dashboard/purchases/receiving", icon: PackageCheck },
-        { label: "Supplier Bills", href: "/dashboard/purchases/bills", icon: FileSpreadsheet },
-        { label: "Purchase Returns", href: "/dashboard/purchases/returns", icon: Undo2 },
-        { label: "Supplier Payments", href: "/dashboard/supplier-payments", icon: CreditCard },
-        { label: "Supplier Ledger", href: "/dashboard/supplier-ledger", icon: BookOpen },
-        { label: "Accounts Payable", href: "/dashboard/accounts-payable", icon: Wallet },
+        { label: "Vendors (Suppliers)", href: "/dashboard/suppliers", icon: Truck },
+        { label: "Buy Orders", href: "/dashboard/purchases/orders", icon: ShoppingBag },
+        { label: "Stock Received", href: "/dashboard/purchases/receiving", icon: PackageCheck },
+        { label: "Vendor Bills", href: "/dashboard/purchases/bills", icon: FileSpreadsheet },
+        { label: "Return to Vendor", href: "/dashboard/purchases/returns", icon: Undo2 },
+        { label: "Money Paid to Vendors", href: "/dashboard/supplier-payments", icon: CreditCard },
+        { label: "Vendor Account Book", href: "/dashboard/supplier-ledger", icon: BookOpen },
+        { label: "Pending Bills to Pay", href: "/dashboard/accounts-payable", icon: Wallet },
       ],
     },
     {
       id: "inventory-group",
-      label: "Inventory & Warehouse",
+      label: "Stock & Godown",
       icon: Package,
       children: [
-        { label: "Stock Inventory", href: "/dashboard/inventory", icon: Package },
-        { label: "Inventory Outward", href: "/dashboard/outward", icon: PackageMinus },
-        { label: "Stock Transfers", href: "/dashboard/transfers", icon: ArrowLeftRight },
+        { label: "Products & Stock", href: "/dashboard/inventory", icon: Package },
+        { label: "Stock Taken Out", href: "/dashboard/outward", icon: PackageMinus },
+        { label: "Move Stock", href: "/dashboard/transfers", icon: ArrowLeftRight },
       ],
     },
     {
       id: "expenses",
-      label: "Expenses",
+      label: "Daily Expenses",
       href: "/dashboard/expenses",
       icon: CircleDollarSign,
     },
     {
       id: "workspace-group",
-      label: "Workspace & CRM",
+      label: "Tasks & Reports",
       icon: FolderArchive,
       children: [
-        { label: "Follow-ups & Tasks", href: "/dashboard/followups", icon: CalendarCheck },
-        { label: "Reports & Analytics", href: "/dashboard/reports", icon: BarChart3 },
-        { label: "Documents", href: "/dashboard/documents", icon: FolderArchive },
+        { label: "Reminders & Calls", href: "/dashboard/followups", icon: CalendarCheck },
+        { label: "Profit & Reports", href: "/dashboard/reports", icon: BarChart3 },
+        { label: "Files & Photos", href: "/dashboard/documents", icon: FolderArchive },
       ],
     },
     {
       id: "settings-group",
-      label: "Administration",
+      label: "Staff & Settings",
       icon: Settings,
       children: [
         {
-          label: "Permissions & Users",
+          label: "Staff & Access",
           href: "/dashboard/permissions",
           icon: ShieldAlert,
-          badge: isSuper ? "Root Master" : "Restricted",
         },
-        { label: "CRM Configuration", href: "/dashboard/settings", icon: Settings },
+        { label: "Company Settings", href: "/dashboard/settings", icon: Settings },
       ],
     },
   ];
@@ -517,7 +516,7 @@ export default function DashboardShell({
         <header className="hidden md:flex h-16 bg-white border-b border-slate-200 px-8 items-center justify-between shrink-0 shadow-sm">
           <div>
             <h1 className="text-lg font-bold text-slate-900">
-              Enterprise CRM & Inventory Engine
+              Business Management
             </h1>
           </div>
           <div className="flex items-center gap-4">
