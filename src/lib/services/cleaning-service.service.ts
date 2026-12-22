@@ -167,44 +167,56 @@ export async function getCleaningServices(
   // 1. Resolve authorized Staff IDs for the caller
   const authorizedStaffIds = await getAuthorizedStaffIdsForUser(caller);
 
-  // 2. Build where clause enforcing data boundaries
-  const where: any = {};
+  // 2. Build where clause enforcing strict staff-level data boundaries
+  const andConditions: any[] = [];
 
-  if (authorizedStaffIds !== null) {
-    // Non-superadmin: restricted to authorized staff jobs or jobs they personally created
-    where.OR = [
-      { assignedStaffId: { in: authorizedStaffIds } },
-      { createdById: caller.id },
-    ];
+  if (caller.role === Role.STAFF) {
+    // Staff strictly see ONLY cleaning services assigned to them
+    andConditions.push({ assignedStaffId: caller.id });
+  } else if (authorizedStaffIds !== null) {
+    // Admin sees services assigned to their authorized staff or created by themselves
+    andConditions.push({
+      OR: [
+        { assignedStaffId: { in: authorizedStaffIds } },
+        { createdById: caller.id },
+      ],
+    });
   }
 
   // If a specific staffId filter was requested, verify caller has access to that staff
   if (filters.staffId) {
+    if (caller.role === Role.STAFF && filters.staffId !== caller.id) {
+      throw new Error("FORBIDDEN: You do not have access to this staff member's records");
+    }
     if (authorizedStaffIds !== null && !authorizedStaffIds.includes(filters.staffId)) {
       throw new Error("FORBIDDEN: You do not have access to this staff member's records");
     }
-    where.assignedStaffId = filters.staffId;
+    andConditions.push({ assignedStaffId: filters.staffId });
   }
 
-  if (filters.status) where.status = filters.status;
-  if (filters.category) where.category = filters.category;
-  if (filters.customerId) where.customerId = filters.customerId;
+  if (filters.status) andConditions.push({ status: filters.status });
+  if (filters.category) andConditions.push({ category: filters.category });
+  if (filters.customerId) andConditions.push({ customerId: filters.customerId });
 
   if (filters.startDate || filters.endDate) {
-    where.scheduledDate = {};
-    if (filters.startDate) where.scheduledDate.gte = new Date(filters.startDate);
-    if (filters.endDate) where.scheduledDate.lte = new Date(filters.endDate);
+    const dateFilter: any = {};
+    if (filters.startDate) dateFilter.gte = new Date(filters.startDate);
+    if (filters.endDate) dateFilter.lte = new Date(filters.endDate);
+    andConditions.push({ scheduledDate: dateFilter });
   }
 
   if (filters.search) {
-    where.OR = [
-      ...(where.OR || []),
-      { serviceNumber: { contains: filters.search, mode: "insensitive" } },
-      { customerName: { contains: filters.search, mode: "insensitive" } },
-      { customerPhone: { contains: filters.search, mode: "insensitive" } },
-      { serviceAddress: { contains: filters.search, mode: "insensitive" } },
-    ];
+    andConditions.push({
+      OR: [
+        { serviceNumber: { contains: filters.search, mode: "insensitive" } },
+        { customerName: { contains: filters.search, mode: "insensitive" } },
+        { customerPhone: { contains: filters.search, mode: "insensitive" } },
+        { serviceAddress: { contains: filters.search, mode: "insensitive" } },
+      ],
+    });
   }
+
+  const where: any = andConditions.length > 0 ? { AND: andConditions } : {};
 
   try {
     const [items, total] = await Promise.all([
@@ -260,7 +272,11 @@ export async function getCleaningServiceById(
   }
 
   // IDOR check: Superadmin has universal bypass
-  if (caller.role !== Role.SUPERADMIN) {
+  if (caller.role === Role.STAFF) {
+    if (service.assignedStaffId !== caller.id) {
+      throw new Error("FORBIDDEN: You are not authorized to view this service job");
+    }
+  } else if (caller.role !== Role.SUPERADMIN) {
     const isOwner = service.createdById === caller.id;
     const isAssigned = service.assignedStaffId === caller.id;
     let isSupervised = false;

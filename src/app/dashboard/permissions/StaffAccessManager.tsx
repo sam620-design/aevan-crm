@@ -57,7 +57,15 @@ export default function StaffAccessManager({
   const [searchStaff, setSearchStaff] = useState("");
   const [processing, setProcessing] = useState(false);
 
-  // Revocation modal state
+  // Grant & Revocation modal states
+  const [grantModal, setGrantModal] = useState<{
+    adminId: string;
+    staffId: string;
+    staffName: string;
+    accessType: "VIEW" | "MANAGEMENT_ASSIGNMENT";
+  } | null>(null);
+  const [grantReason, setGrantReason] = useState("");
+
   const [revokeModal, setRevokeModal] = useState<{
     adminId: string;
     staffId: string;
@@ -110,19 +118,25 @@ export default function StaffAccessManager({
     );
   };
 
-  const handleGrantAccess = async (
+  const handleGrantAccess = (
     staffId: string,
     accessType: "VIEW" | "MANAGEMENT_ASSIGNMENT"
   ) => {
     if (!selectedAdminId) return;
+    const staffMember = staffMembers.find((s) => s.id === staffId);
+    setGrantReason(`Authorized operational ${accessType.toLowerCase()} by Superadmin`);
+    setGrantModal({
+      adminId: selectedAdminId,
+      staffId,
+      staffName: staffMember?.name || "Staff Member",
+      accessType,
+    });
+  };
 
-    const reason = prompt(
-      `Enter reason for granting Admin (${selectedAdmin?.name}) ${accessType} access to Staff member:`,
-      `Authorized operational ${accessType.toLowerCase()} by Superadmin`
-    );
-
-    if (!reason || reason.trim().length < 3) {
-      alert("A valid reason of at least 3 characters is required.");
+  const handleConfirmGrant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!grantModal || !grantReason || grantReason.trim().length < 3) {
+      setError("Grant reason must be at least 3 characters.");
       return;
     }
 
@@ -135,10 +149,10 @@ export default function StaffAccessManager({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          adminId: selectedAdminId,
-          staffId,
-          accessType,
-          reason,
+          adminId: grantModal.adminId,
+          staffId: grantModal.staffId,
+          accessType: grantModal.accessType,
+          reason: grantReason.trim(),
         }),
       });
 
@@ -147,7 +161,9 @@ export default function StaffAccessManager({
         throw new Error(data.error || "Failed to grant staff access");
       }
 
-      setSuccessMessage(`Successfully granted ${accessType} access.`);
+      setSuccessMessage(`Successfully granted ${grantModal.accessType} access.`);
+      setGrantModal(null);
+      setGrantReason("");
       fetchGrants();
     } catch (err: any) {
       setError(err.message);
@@ -159,7 +175,7 @@ export default function StaffAccessManager({
   const handleConfirmRevoke = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!revokeModal || !revokeReason || revokeReason.trim().length < 3) {
-      alert("Revocation reason must be at least 3 characters.");
+      setError("Revocation reason must be at least 3 characters.");
       return;
     }
 
@@ -458,6 +474,58 @@ export default function StaffAccessManager({
           </div>
         )}
       </div>
+
+      {/* Grant Confirmation Modal */}
+      {grantModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center gap-2 text-indigo-600">
+              <UserCheck className="w-5 h-5" />
+              <h3 className="font-bold text-slate-900 text-base">Confirm Staff Access Grant</h3>
+            </div>
+
+            <p className="text-xs text-slate-600">
+              Granting <strong>{grantModal.accessType}</strong> access for{" "}
+              <strong>{selectedAdmin?.name || "Admin"}</strong> over{" "}
+              <strong>{grantModal.staffName}</strong>.
+            </p>
+
+            <form onSubmit={handleConfirmGrant} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Mandatory Audit Reason (min 3 characters):
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  minLength={3}
+                  value={grantReason}
+                  onChange={(e) => setGrantReason(e.target.value)}
+                  placeholder="e.g. Regional team supervision"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setGrantModal(null)}
+                  className="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-800 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={processing}
+                  className="px-4 py-1.5 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl shadow-sm transition-colors"
+                >
+                  {processing ? "Granting..." : "Confirm Grant"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Revoke Confirmation Modal */}
       {revokeModal && (
