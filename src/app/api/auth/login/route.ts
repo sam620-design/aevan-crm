@@ -3,10 +3,15 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword, signSessionToken, SessionUser } from "@/lib/auth";
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(6),
-});
+const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(3).optional(),
+    email: z.string().trim().min(3).optional(),
+    password: z.string().min(6),
+  })
+  .refine((d) => Boolean(d.identifier || d.email), {
+    message: "Email or phone number is required",
+  });
 
 export async function POST(request: Request) {
   try {
@@ -15,13 +20,15 @@ export async function POST(request: Request) {
 
     if (!parseResult.success) {
       return NextResponse.json(
-        { error: "Invalid email or password format", details: parseResult.error.errors },
+        { error: "Invalid login credentials format", details: parseResult.error.errors },
         { status: 400 }
       );
     }
 
-    const { email, password } = parseResult.data;
-    const cleanEmail = email.toLowerCase().trim();
+    const rawIdentifier = (parseResult.data.identifier || parseResult.data.email || "").trim();
+    const { password } = parseResult.data;
+    const cleanEmail = rawIdentifier.toLowerCase();
+    const digitsOnly = rawIdentifier.replace(/\D/g, "");
 
     const bootstrapEmail = (process.env.SUPERADMIN_EMAIL || "superadmin@aevancleaning.com").toLowerCase().trim();
     const bootstrapPassword = process.env.SUPERADMIN_PASSWORD || "AevanClean@2026#SecureAdmin";
@@ -29,9 +36,21 @@ export async function POST(request: Request) {
     let sessionUser: SessionUser | null = null;
 
     try {
-      const user = await prisma.user.findUnique({
-        where: { email: cleanEmail },
-      });
+      const user = rawIdentifier.includes("@")
+        ? await prisma.user.findUnique({
+            where: { email: cleanEmail },
+          })
+        : await prisma.user.findFirst({
+            where: {
+              isActive: true,
+              OR: [
+                { phone: rawIdentifier },
+                ...(digitsOnly.length >= 10
+                  ? [{ phone: { endsWith: digitsOnly.slice(-10) } }]
+                  : []),
+              ],
+            },
+          });
 
       if (user && user.isActive) {
         const isMatch = await verifyPassword(password, user.passwordHash);

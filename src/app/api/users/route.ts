@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser, hashPassword } from "@/lib/auth";
-import { isSuperadmin } from "@/lib/permissions";
+import { hasPermission, isSuperadmin } from "@/lib/permissions";
+import { getAuthorizedStaffIdsForUser } from "@/lib/services/staff-access.service";
 import { prisma } from "@/lib/prisma";
-import { Role } from "@prisma/client";
+import { ActionName, ModuleName, Role } from "@prisma/client";
 
 const createUserSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters"),
@@ -21,28 +22,57 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (!isSuperadmin(currentUser)) {
+    if (isSuperadmin(currentUser)) {
+      const users = await prisma.user.findMany({
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          address: true,
+          role: true,
+          isActive: true,
+          createdAt: true,
+          _count: {
+            select: { permissions: true },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      return NextResponse.json({ users });
+    }
+
+    // Non-Superadmin: must have explicit permission on USER_PERMISSIONS, SERVICES, or FOLLOWUPS_TASKS
+    const canViewUsers =
+      (await hasPermission(currentUser, ModuleName.USER_PERMISSIONS, ActionName.VIEW)) ||
+      (await hasPermission(currentUser, ModuleName.SERVICES, ActionName.VIEW)) ||
+      (await hasPermission(currentUser, ModuleName.SERVICES, ActionName.ASSIGN)) ||
+      (await hasPermission(currentUser, ModuleName.FOLLOWUPS_TASKS, ActionName.VIEW));
+
+    if (!canViewUsers || currentUser.role !== Role.ADMIN) {
       return NextResponse.json(
-        { error: "Forbidden: Superadmin authorization required to view users." },
+        { error: "Forbidden: Insufficient permissions to view users." },
         { status: 403 }
       );
     }
 
+    // Admin sees only Superadmin-authorized staff members (via StaffAccessGrant)
+    const authorizedIds = await getAuthorizedStaffIdsForUser(currentUser);
     const users = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        id: { in: authorizedIds || [currentUser.id] },
+      },
       select: {
         id: true,
         name: true,
         email: true,
         phone: true,
-        address: true,
         role: true,
         isActive: true,
-        createdAt: true,
-        _count: {
-          select: { permissions: true },
-        },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: { name: "asc" },
     });
 
     return NextResponse.json({ users });
