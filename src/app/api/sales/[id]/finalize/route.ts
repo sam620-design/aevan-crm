@@ -17,8 +17,13 @@ export async function POST(request: Request, { params }: { params: { id: string 
       // Body is optional
     }
 
-    const sale = await finalizeSale(user, params.id, data);
-    return NextResponse.json({ success: true, sale });
+    const result = await finalizeSale(user, params.id, data);
+    return NextResponse.json({
+      success: true,
+      sale: result,
+      paymentId: result.payment?.id || null,
+      receiptNumber: result.receiptNumber || null,
+    });
   } catch (error: any) {
     const isForbidden = error.message?.startsWith("FORBIDDEN");
     return NextResponse.json(

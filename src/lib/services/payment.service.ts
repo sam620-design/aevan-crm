@@ -347,9 +347,20 @@ export async function createPayment(user: SessionUser, data: CreatePaymentInput)
       where: { id: "default" },
       data: { nextReceiptNumber: { increment: 1 } },
     });
-    const receiptSeq = updatedConfig.nextReceiptNumber - 1;
+    let receiptSeq = updatedConfig.nextReceiptNumber - 1;
     const receiptPrefix = updatedConfig.receiptPrefix || "REC-";
-    const receiptNumber = `${receiptPrefix}${String(receiptSeq).padStart(4, "0")}`;
+    let receiptNumber = `${receiptPrefix}${String(receiptSeq).padStart(4, "0")}`;
+
+    while (await tx.payment.findUnique({ where: { receiptNumber }, select: { id: true } })) {
+      receiptSeq++;
+      receiptNumber = `${receiptPrefix}${String(receiptSeq).padStart(4, "0")}`;
+    }
+    if (receiptSeq >= updatedConfig.nextReceiptNumber) {
+      await tx.companyConfig.update({
+        where: { id: "default" },
+        data: { nextReceiptNumber: receiptSeq + 1 },
+      });
+    }
 
     // 4. Create Payment Record
     const payment = await tx.payment.create({
@@ -951,6 +962,7 @@ export async function getReceivablesReport(
     customerRankings,
     invoices: outstandingSales.map((s) => ({
       id: s.id,
+      customerId: s.customerId,
       invoiceNumber: s.invoiceNumber || s.saleNumber,
       saleNumber: s.saleNumber,
       customerName: s.customer.name,

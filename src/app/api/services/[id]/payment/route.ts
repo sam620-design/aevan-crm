@@ -5,6 +5,7 @@ import { hasPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { getCleaningServiceById } from "@/lib/services/cleaning-service.service";
 import { getPaymentReceiptDocument, round2 } from "@/lib/services/payment.service";
+import { generateUniqueSaleNumber } from "@/lib/services/sale.service";
 import { logAuditEvent } from "@/lib/audit";
 import {
   ActionName,
@@ -142,23 +143,26 @@ export async function POST(
         : null;
 
       if (!sale) {
+        const saleNumber = await generateUniqueSaleNumber(tx);
         const config = await tx.companyConfig.upsert({
           where: { id: "default" },
-          update: {
-            nextSaleNumber: { increment: 1 },
-            nextInvoiceNumber: { increment: 1 },
-          },
-          create: {
-            id: "default",
-            nextSaleNumber: 1002,
-            nextInvoiceNumber: 1002,
-          },
+          update: { nextInvoiceNumber: { increment: 1 } },
+          create: { id: "default", nextInvoiceNumber: 1002 },
         });
 
-        const saleNum = (config.nextSaleNumber || 1001) - 1;
-        const invNum = (config.nextInvoiceNumber || 1001) - 1;
-        const saleNumber = `${config.salePrefix || "SAL-"}${String(saleNum).padStart(4, "0")}`;
-        const invoiceNumber = `${config.invoicePrefix || "INV-"}${String(invNum).padStart(4, "0")}`;
+        let invNum = (config.nextInvoiceNumber || 1001) - 1;
+        const invPrefix = config.invoicePrefix || "INV-";
+        let invoiceNumber = `${invPrefix}${String(invNum).padStart(4, "0")}`;
+        while (await tx.sale.findUnique({ where: { invoiceNumber }, select: { id: true } })) {
+          invNum++;
+          invoiceNumber = `${invPrefix}${String(invNum).padStart(4, "0")}`;
+        }
+        if (invNum >= config.nextInvoiceNumber) {
+          await tx.companyConfig.update({
+            where: { id: "default" },
+            data: { nextInvoiceNumber: invNum + 1 },
+          });
+        }
 
         const serviceTotal = round2(
           Number(service.finalPrice ?? service.estimatedPrice ?? 0) || payAmount
@@ -214,14 +218,25 @@ export async function POST(
       const allocateAmt = round2(Math.min(payAmount, Math.max(0, currentBalance)));
       const unallocatedAmt = round2(Math.max(0, payAmount - allocateAmt));
 
-      // 3. Generate Receipt Number & Create Payment
+      // 3. Generate Collision-Safe Receipt Number & Create Payment
       const payConfig = await tx.companyConfig.upsert({
         where: { id: "default" },
         update: { nextReceiptNumber: { increment: 1 } },
         create: { id: "default", nextReceiptNumber: 1002 },
       });
-      const recNum = (payConfig.nextReceiptNumber || 1001) - 1;
-      const receiptNumber = `${payConfig.receiptPrefix || "REC-"}${String(recNum).padStart(4, "0")}`;
+      let recNum = (payConfig.nextReceiptNumber || 1001) - 1;
+      const recPrefix = payConfig.receiptPrefix || "REC-";
+      let receiptNumber = `${recPrefix}${String(recNum).padStart(4, "0")}`;
+      while (await tx.payment.findUnique({ where: { receiptNumber }, select: { id: true } })) {
+        recNum++;
+        receiptNumber = `${recPrefix}${String(recNum).padStart(4, "0")}`;
+      }
+      if (recNum >= payConfig.nextReceiptNumber) {
+        await tx.companyConfig.update({
+          where: { id: "default" },
+          data: { nextReceiptNumber: recNum + 1 },
+        });
+      }
 
       const payment = await tx.payment.create({
         data: {

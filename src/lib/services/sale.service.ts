@@ -1,7 +1,18 @@
 import { prisma } from "@/lib/prisma";
 import { SessionUser } from "@/lib/auth";
 import { hasPermission, isSuperadmin } from "@/lib/permissions";
-import { ModuleName, ActionName, DataScope, Prisma, SalePaymentStatus, LedgerEntryType } from "@prisma/client";
+import {
+  ModuleName,
+  ActionName,
+  DataScope,
+  Prisma,
+  SalePaymentStatus,
+  LedgerEntryType,
+  PaymentMethod,
+  PaymentStatus,
+  PaymentVerificationStatus,
+  AllocationType,
+} from "@prisma/client";
 import { logAuditEvent } from "@/lib/audit";
 import { calculateOrderTotals } from "./order.service";
 
@@ -391,8 +402,20 @@ export async function createSaleFromOrder(user: SessionUser, orderId: string) {
 
 /**
  * 5. Sequential Invoice Generation on Sale Finalization (TRANSACTION-SAFE, NO DUPLICATES)
+ *    Optionally records Full or Partial payment and generates Receipt + CustomerLedger entries.
  */
-export async function finalizeSale(user: SessionUser, saleId: string, data?: { notes?: string | null }) {
+export async function finalizeSale(
+  user: SessionUser,
+  saleId: string,
+  data?: {
+    notes?: string | null;
+    paymentOption?: "FULL" | "PARTIAL" | "DUE";
+    paidAmount?: number;
+    paymentMethod?: PaymentMethod;
+    referenceNumber?: string | null;
+    dueDate?: string | null;
+  }
+) {
   const canFinalize =
     (await hasPermission(user, ModuleName.SALES, ActionName.APPROVE)) ||
     (await hasPermission(user, ModuleName.SALES, ActionName.EDIT)) ||
@@ -433,15 +456,45 @@ export async function finalizeSale(user: SessionUser, saleId: string, data?: { n
       where: { id: "default" },
       data: { nextInvoiceNumber: { increment: 1 } },
     });
-    const allocatedNumber = updatedConfig.nextInvoiceNumber - 1;
+    let allocatedNumber = updatedConfig.nextInvoiceNumber - 1;
     const invoicePrefix = updatedConfig.invoicePrefix || "INV-";
-    const invoiceNumber = `${invoicePrefix}${String(allocatedNumber).padStart(4, "0")}`;
+    let invoiceNumber = `${invoicePrefix}${String(allocatedNumber).padStart(4, "0")}`;
 
-    // Verify invoice number uniqueness
-    const existingInvoice = await tx.sale.findUnique({ where: { invoiceNumber } });
-    if (existingInvoice) {
-      throw new Error(`Concurrency conflict: Invoice number "${invoiceNumber}" was already assigned.`);
+    // Collision-safe invoice number guard
+    while (await tx.sale.findUnique({ where: { invoiceNumber }, select: { id: true } })) {
+      allocatedNumber++;
+      invoiceNumber = `${invoicePrefix}${String(allocatedNumber).padStart(4, "0")}`;
     }
+    if (allocatedNumber >= updatedConfig.nextInvoiceNumber) {
+      await tx.companyConfig.update({
+        where: { id: "default" },
+        data: { nextInvoiceNumber: allocatedNumber + 1 },
+      });
+    }
+
+    const grandTotal = Math.round(Number(sale.grandTotal) * 100) / 100;
+    const paymentOption = data?.paymentOption || "DUE";
+    let amountToPay = 0;
+
+    if (paymentOption === "FULL") {
+      amountToPay = grandTotal;
+    } else if (paymentOption === "PARTIAL") {
+      const requested = Math.round(Number(data?.paidAmount || 0) * 100) / 100;
+      if (requested <= 0 || requested >= grandTotal) {
+        throw new Error(
+          `Partial payment amount must be greater than ₹0 and less than ₹${grandTotal}.`
+        );
+      }
+      amountToPay = requested;
+    }
+
+    const newBalance = Math.round(Math.max(0, grandTotal - amountToPay) * 100) / 100;
+    const newPaymentStatus =
+      newBalance <= 0.01
+        ? SalePaymentStatus.PAID
+        : amountToPay > 0
+          ? SalePaymentStatus.PARTIAL
+          : SalePaymentStatus.UNPAID;
 
     const updatedSale = await tx.sale.update({
       where: { id: saleId },
@@ -450,6 +503,10 @@ export async function finalizeSale(user: SessionUser, saleId: string, data?: { n
         invoiceNumber,
         finalizedAt: new Date(),
         finalizedById: user.id,
+        paidAmount: amountToPay,
+        balanceAmount: newBalance,
+        paymentStatus: newPaymentStatus,
+        dueDate: data?.dueDate ? new Date(data.dueDate) : sale.dueDate,
         notes: data?.notes ? `${sale.notes || ""}\n${data.notes}`.trim() : sale.notes,
       },
       include: {
@@ -465,8 +522,7 @@ export async function finalizeSale(user: SessionUser, saleId: string, data?: { n
       orderBy: { createdAt: "desc" },
     });
     const prevBalance = lastLedger ? Number(lastLedger.balance) : 0;
-    const invoiceDebit = Number(sale.grandTotal);
-    const newLedgerBalance = prevBalance + invoiceDebit;
+    const newLedgerBalance = Math.round((prevBalance + grandTotal) * 100) / 100;
 
     await tx.customerLedger.create({
       data: {
@@ -474,7 +530,7 @@ export async function finalizeSale(user: SessionUser, saleId: string, data?: { n
         entryType: LedgerEntryType.SALE_INVOICE,
         referenceId: sale.id,
         referenceNumber: invoiceNumber,
-        debit: invoiceDebit,
+        debit: grandTotal,
         credit: 0,
         balance: newLedgerBalance,
         description: `Tax Invoice ${invoiceNumber} for Sale ${sale.saleNumber}`,
@@ -482,15 +538,94 @@ export async function finalizeSale(user: SessionUser, saleId: string, data?: { n
       },
     });
 
+    // If Full or Partial payment was collected at finalization, create Payment + Receipt + Ledger Credit
+    let createdPayment: any = null;
+    if (amountToPay > 0) {
+      const recConfig = await tx.companyConfig.update({
+        where: { id: "default" },
+        data: { nextReceiptNumber: { increment: 1 } },
+      });
+      let recSeq = recConfig.nextReceiptNumber - 1;
+      const recPrefix = recConfig.receiptPrefix || "REC-";
+      let receiptNumber = `${recPrefix}${String(recSeq).padStart(4, "0")}`;
+
+      while (await tx.payment.findUnique({ where: { receiptNumber }, select: { id: true } })) {
+        recSeq++;
+        receiptNumber = `${recPrefix}${String(recSeq).padStart(4, "0")}`;
+      }
+      if (recSeq >= recConfig.nextReceiptNumber) {
+        await tx.companyConfig.update({
+          where: { id: "default" },
+          data: { nextReceiptNumber: recSeq + 1 },
+        });
+      }
+
+      createdPayment = await tx.payment.create({
+        data: {
+          receiptNumber,
+          paymentReference: receiptNumber,
+          customerId: sale.customerId,
+          amount: amountToPay,
+          unallocatedAmount: 0,
+          currency: recConfig.currency || "INR",
+          paymentMethod: data?.paymentMethod || PaymentMethod.CASH,
+          referenceNumber: data?.referenceNumber || null,
+          notes: `Payment on invoice ${invoiceNumber}`,
+          status: PaymentStatus.POSTED,
+          verificationStatus: PaymentVerificationStatus.VERIFIED,
+          verifiedById: user.id,
+          verifiedAt: new Date(),
+          createdById: user.id,
+        },
+      });
+
+      await tx.paymentAllocation.create({
+        data: {
+          paymentId: createdPayment.id,
+          saleId: sale.id,
+          customerId: sale.customerId,
+          allocatedAmount: amountToPay,
+          allocationType: AllocationType.MANUAL,
+          createdById: user.id,
+        },
+      });
+
+      await tx.customerLedger.create({
+        data: {
+          customerId: sale.customerId,
+          entryType: LedgerEntryType.PAYMENT_RECEIPT,
+          referenceId: createdPayment.id,
+          referenceNumber: receiptNumber,
+          debit: 0,
+          credit: amountToPay,
+          balance: Math.round((newLedgerBalance - amountToPay) * 100) / 100,
+          description: `Payment ${receiptNumber} for Invoice ${invoiceNumber}`,
+          createdById: user.id,
+        },
+      });
+    }
+
     await logAuditEvent({
       userId: user.id,
       action: "FINALIZE_SALE_GENERATE_INVOICE",
       entityType: "SALE",
       entityId: saleId,
-      newState: { saleNumber: sale.saleNumber, invoiceNumber, grandTotal: sale.grandTotal },
+      newState: {
+        saleNumber: sale.saleNumber,
+        invoiceNumber,
+        grandTotal,
+        paymentOption,
+        paidAmount: amountToPay,
+        balanceAmount: newBalance,
+        receiptNumber: createdPayment?.receiptNumber || null,
+      },
     });
 
-    return updatedSale;
+    return {
+      ...updatedSale,
+      payment: createdPayment,
+      receiptNumber: createdPayment?.receiptNumber || null,
+    };
   });
 }
 

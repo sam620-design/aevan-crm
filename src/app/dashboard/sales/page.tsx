@@ -70,6 +70,8 @@ interface Sale {
   grandTotal: number;
   paidAmount?: number | null;
   balanceAmount?: number | null;
+  paymentStatus?: "UNPAID" | "PARTIAL" | "PAID" | string;
+  dueDate?: string | null;
   isFinalized: boolean;
   finalizedAt?: string | null;
   linkedOrder?: { id: string; orderNumber: string } | null;
@@ -119,6 +121,16 @@ export default function SalesPage() {
   const [recordingPayment, setRecordingPayment] = useState(false);
   const [receiptDoc, setReceiptDoc] = useState<any | null>(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+
+  // Finalize + Payment Options Modal State
+  const [finalizeModalSale, setFinalizeModalSale] = useState<Sale | null>(null);
+  const [finalizePaymentOption, setFinalizePaymentOption] = useState<"FULL" | "PARTIAL" | "DUE">("FULL");
+  const [finalizePaidAmount, setFinalizePaidAmount] = useState<string>("");
+  const [finalizePayMethod, setFinalizePayMethod] = useState<string>("UPI");
+  const [finalizePayRef, setFinalizePayRef] = useState("");
+  const [finalizeDueDate, setFinalizeDueDate] = useState("");
+  const [finalizing, setFinalizing] = useState(false);
+  const [showCustomerDues, setShowCustomerDues] = useState(false);
 
   // Direct sale form
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
@@ -277,22 +289,66 @@ export default function SalesPage() {
     }
   }
 
-  async function handleFinalizeSale(sale: Sale) {
-    if (!confirm(`Finalize Sale "${sale.saleNumber}"? This will assign a sequential, permanent Invoice Number.`)) {
+  function handleFinalizeSale(sale: Sale) {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setFinalizePaymentOption("FULL");
+    setFinalizePaidAmount(String(Math.round(Number(sale.grandTotal || 0) * 100) / 100));
+    setFinalizePayMethod("UPI");
+    setFinalizePayRef("");
+    setFinalizeDueDate("");
+    setFinalizeModalSale(sale);
+  }
+
+  async function handleConfirmFinalize(e: React.FormEvent) {
+    e.preventDefault();
+    if (!finalizeModalSale) return;
+
+    const total = Math.round(Number(finalizeModalSale.grandTotal || 0) * 100) / 100;
+    const partialAmt = Math.round(Number(finalizePaidAmount || 0) * 100) / 100;
+
+    if (finalizePaymentOption === "PARTIAL" && (partialAmt <= 0 || partialAmt >= total)) {
+      setErrorMsg(`Partial paid amount must be between ₹1 and ₹${(total - 0.01).toFixed(2)}.`);
       return;
     }
+
+    setFinalizing(true);
     setErrorMsg(null);
     setSuccessMsg(null);
 
     try {
-      const res = await fetch(`/api/sales/${sale.id}/finalize`, { method: "POST" });
+      const res = await fetch(`/api/sales/${finalizeModalSale.id}/finalize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentOption: finalizePaymentOption,
+          paidAmount: finalizePaymentOption === "PARTIAL" ? partialAmt : undefined,
+          paymentMethod: finalizePaymentOption === "DUE" ? "CREDIT_UDHAAR" : finalizePayMethod,
+          referenceNumber: finalizePayRef.trim() || null,
+          dueDate: finalizeDueDate || null,
+        }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to finalize sale");
 
-      setSuccessMsg(`Sale "${data.sale.saleNumber}" finalized! Generated Invoice: ${data.sale.invoiceNumber}`);
-      fetchInitialData();
+      setFinalizeModalSale(null);
+      setSuccessMsg(
+        `Invoice ${data.sale.invoiceNumber} issued (${finalizePaymentOption === "FULL" ? "Full Paid" : finalizePaymentOption === "PARTIAL" ? "Partial Paid" : "Due / Unpaid"})${data.receiptNumber ? ` • Receipt ${data.receiptNumber}` : ""}`
+      );
+      await fetchInitialData();
+
+      if (data.paymentId) {
+        const recRes = await fetch(`/api/payments/${data.paymentId}/receipt`);
+        const recData = await recRes.json();
+        if (recRes.ok && recData.receipt) {
+          setReceiptDoc(recData.receipt);
+          setShowReceiptModal(true);
+        }
+      }
     } catch (err: any) {
-      setErrorMsg(err.message);
+      setErrorMsg(err.message || "Failed to finalize sale");
+    } finally {
+      setFinalizing(false);
     }
   }
 
@@ -440,10 +496,38 @@ export default function SalesPage() {
     const matchFinalized =
       filterFinalized === "ALL" ||
       (filterFinalized === "FINALIZED" && s.isFinalized) ||
-      (filterFinalized === "DRAFT" && !s.isFinalized);
+      (filterFinalized === "DRAFT" && !s.isFinalized) ||
+      (filterFinalized === "DUE" && s.isFinalized && Number(s.balanceAmount ?? s.grandTotal) > 0 && Number(s.paidAmount ?? 0) <= 0) ||
+      (filterFinalized === "PARTIAL" && s.isFinalized && Number(s.paidAmount ?? 0) > 0 && Number(s.balanceAmount ?? 0) > 0) ||
+      (filterFinalized === "PAID" && s.isFinalized && Number(s.balanceAmount ?? 0) <= 0);
 
     return matchSearch && matchFinalized;
   });
+
+  // Group remaining customer dues from finalized sales
+  const customerDueList = Object.values(
+    sales
+      .filter((s) => s.isFinalized && Number(s.balanceAmount ?? 0) > 0)
+      .reduce<Record<string, { customerId: string; customerName: string; phone: string; totalDue: number; openCount: number; latestSale: Sale }>>(
+        (acc, s) => {
+          const cid = s.customer?.id || s.customerName || s.id;
+          if (!acc[cid]) {
+            acc[cid] = {
+              customerId: s.customer?.id || "",
+              customerName: s.customerName || s.customer?.name || "Customer",
+              phone: s.customer?.phone || "",
+              totalDue: 0,
+              openCount: 0,
+              latestSale: s,
+            };
+          }
+          acc[cid].totalDue += Number(s.balanceAmount ?? 0);
+          acc[cid].openCount += 1;
+          return acc;
+        },
+        {}
+      )
+  ).sort((a, b) => b.totalDue - a.totalDue);
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
 
@@ -502,13 +586,28 @@ export default function SalesPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-700 hover:bg-brand-600 active:bg-brand-800 text-white rounded-xl text-xs font-semibold shadow transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Direct Sale</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCustomerDues((v) => !v)}
+            className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+              showCustomerDues
+                ? "bg-amber-600 text-white border-amber-600"
+                : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>Remaining Customer Dues ({customerDueList.length})</span>
+          </button>
+
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-700 hover:bg-brand-600 active:bg-brand-800 text-white rounded-xl text-xs font-semibold shadow transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Direct Sale</span>
+          </button>
+        </div>
       </div>
 
       {/* Executive KPI Metrics Ribbon */}
@@ -587,7 +686,10 @@ export default function SalesPage() {
               className="px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-brand-600 shadow-xs text-slate-700"
             >
               <option value="ALL">All Sales ({sales.length})</option>
-              <option value="FINALIZED">Finalized Invoices ({sales.filter(s => s.isFinalized).length})</option>
+              <option value="DUE">Due / Unpaid ({sales.filter(s => s.isFinalized && Number(s.balanceAmount ?? s.grandTotal) > 0 && Number(s.paidAmount ?? 0) <= 0).length})</option>
+              <option value="PARTIAL">Partial Paid ({sales.filter(s => s.isFinalized && Number(s.paidAmount ?? 0) > 0 && Number(s.balanceAmount ?? 0) > 0).length})</option>
+              <option value="PAID">Full Paid ({sales.filter(s => s.isFinalized && Number(s.balanceAmount ?? 0) <= 0).length})</option>
+              <option value="FINALIZED">All Finalized ({sales.filter(s => s.isFinalized).length})</option>
               <option value="DRAFT">Draft / Unfinalized ({sales.filter(s => !s.isFinalized).length})</option>
             </select>
 
@@ -701,10 +803,28 @@ export default function SalesPage() {
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         {s.isFinalized ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            Finalized
-                          </span>
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                Number(s.balanceAmount ?? 0) <= 0
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                  : Number(s.paidAmount ?? 0) > 0
+                                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                                    : "bg-rose-50 text-rose-800 border-rose-200"
+                              }`}
+                            >
+                              {Number(s.balanceAmount ?? 0) <= 0
+                                ? "Paid"
+                                : Number(s.paidAmount ?? 0) > 0
+                                  ? "Partial Paid"
+                                  : "Due / Unpaid"}
+                            </span>
+                            {Number(s.balanceAmount ?? 0) > 0 && (
+                              <span className="text-[10px] font-mono text-rose-600 font-semibold">
+                                Due: ₹{Number(s.balanceAmount).toLocaleString("en-IN")}
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
                             <Clock className="w-3 h-3 text-amber-600" />
@@ -714,23 +834,25 @@ export default function SalesPage() {
                       </td>
                       <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-1">
-                          <button
-                            onClick={() => handleViewInvoice(s.id)}
-                            className="p-1.5 text-slate-500 hover:text-brand-800 hover:bg-brand-50 rounded-lg transition-colors"
-                            title="Print Tax Invoice"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
-                          {Number(s.balanceAmount ?? s.grandTotal) > 0 && (
+                          {s.isFinalized && (
+                            <button
+                              onClick={() => handleViewInvoice(s.id)}
+                              className="p-1.5 text-slate-500 hover:text-brand-800 hover:bg-brand-50 rounded-lg transition-colors"
+                              title="Print Tax Invoice"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {s.isFinalized && Number(s.balanceAmount ?? s.grandTotal) > 0 && (
                             <button
                               onClick={() => openPaymentModal(s)}
                               className="p-1.5 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded-lg transition-colors"
-                              title="Receive Payment & Generate Receipt"
+                              title="Collect Remaining Due & Generate Receipt"
                             >
                               <CreditCard className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {Number(s.paidAmount ?? 0) > 0 && (
+                          {s.isFinalized && Number(s.paidAmount ?? 0) > 0 && (
                             <button
                               onClick={() => handleViewSaleReceipt(s)}
                               className="p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors"
@@ -886,7 +1008,7 @@ export default function SalesPage() {
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors"
                         >
                           <CreditCard className="w-3.5 h-3.5" />
-                          <span>Receive Payment</span>
+                          <span>Collect Due</span>
                         </button>
                       )}
                       {Number(s.paidAmount ?? 0) > 0 && (
@@ -1715,7 +1837,7 @@ export default function SalesPage() {
                   Close
                 </button>
 
-                {Number(selectedDetailSale.balanceAmount ?? selectedDetailSale.grandTotal) > 0 && (
+                {selectedDetailSale.isFinalized && Number(selectedDetailSale.balanceAmount ?? selectedDetailSale.grandTotal) > 0 && (
                   <button
                     onClick={() => {
                       const s = selectedDetailSale;
@@ -1725,11 +1847,11 @@ export default function SalesPage() {
                     className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow transition-colors"
                   >
                     <CreditCard className="w-4 h-4" />
-                    <span>Receive Payment</span>
+                    <span>Collect Due</span>
                   </button>
                 )}
 
-                {Number(selectedDetailSale.paidAmount ?? 0) > 0 && (
+                {selectedDetailSale.isFinalized && Number(selectedDetailSale.paidAmount ?? 0) > 0 && (
                   <button
                     onClick={() => {
                       const s = selectedDetailSale;
@@ -1815,6 +1937,233 @@ export default function SalesPage() {
           </div>
         </div>
       )}
+      {/* REMAINING CUSTOMER DUES MODAL */}
+      {showCustomerDues && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-xl max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm">
+                  Remaining Customer Payments (Due / Partial)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Customers with unpaid or partially paid finalized invoices.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCustomerDues(false)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto space-y-2.5 flex-1">
+              {customerDueList.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                  All finalized invoices are fully paid! No remaining customer dues.
+                </div>
+              ) : (
+                customerDueList.map((item) => (
+                  <div
+                    key={item.customerId || item.customerName}
+                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900 text-xs">{item.customerName}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {item.phone ? `${item.phone} • ` : ""}
+                        {item.openCount} unpaid/partial invoice{item.openCount === 1 ? "" : "s"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 block">Remaining Due</span>
+                        <span className="text-sm font-black text-rose-600 font-mono">
+                          ₹{item.totalDue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCustomerDues(false);
+                          openPaymentModal(item.latestSale);
+                        }}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold"
+                      >
+                        Collect Due
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FINALIZE SALE & PAYMENT OPTIONS MODAL */}
+      {finalizeModalSale && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Lock className="w-5 h-5 text-emerald-700" />
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">
+                    Finalize Sale &amp; Choose Payment
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {finalizeModalSale.saleNumber} •{" "}
+                    {finalizeModalSale.customerName || finalizeModalSale.customer?.name} • Total{" "}
+                    <strong>₹{Number(finalizeModalSale.grandTotal).toLocaleString("en-IN")}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFinalizeModalSale(null)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmFinalize} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Payment Status *
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: "FULL" as const, label: "Full Paid", sub: "100% now" },
+                    { id: "PARTIAL" as const, label: "Partial Paid", sub: "Part now, rest due" },
+                    { id: "DUE" as const, label: "Due / Unpaid", sub: "Pay later" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setFinalizePaymentOption(opt.id)}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        finalizePaymentOption === opt.id
+                          ? "bg-slate-900 text-white border-slate-900"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{opt.label}</div>
+                      <div
+                        className={`text-[10px] ${
+                          finalizePaymentOption === opt.id ? "text-slate-300" : "text-slate-500"
+                        }`}
+                      >
+                        {opt.sub}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {finalizePaymentOption === "PARTIAL" && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Amount Paid Now (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    max={Math.max(0.01, Number(finalizeModalSale.grandTotal) - 0.01)}
+                    value={finalizePaidAmount}
+                    onChange={(e) => setFinalizePaidAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-brand-600"
+                  />
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Remaining Due: ₹
+                    {Math.max(
+                      0,
+                      Number(finalizeModalSale.grandTotal) - Number(finalizePaidAmount || 0)
+                    ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </p>
+                </div>
+              )}
+
+              {finalizePaymentOption !== "DUE" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Payment Method *
+                    </label>
+                    <select
+                      value={finalizePayMethod}
+                      onChange={(e) => setFinalizePayMethod(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-brand-600"
+                    >
+                      <option value="CASH">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="BANK_TRANSFER">Bank Transfer</option>
+                      <option value="CHEQUE">Cheque</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Reference / UTR (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={finalizePayRef}
+                      onChange={(e) => setFinalizePayRef(e.target.value)}
+                      placeholder="UTR / Cheque #"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {finalizePaymentOption !== "FULL" && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Due Date for Remaining Balance (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={finalizeDueDate}
+                    onChange={(e) => setFinalizeDueDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setFinalizeModalSale(null)}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={finalizing}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold shadow disabled:opacity-50"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {finalizing
+                      ? "Finalizing..."
+                      : finalizePaymentOption === "DUE"
+                        ? "Finalize as Due"
+                        : "Finalize & Generate Receipt"}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* RECEIVE PAYMENT & GENERATE RECEIPT MODAL */}
       {paymentModalSale && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">

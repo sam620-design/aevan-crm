@@ -13,8 +13,12 @@ import {
   ShieldCheck,
   Building2,
   Calendar,
+  CreditCard,
+  Receipt,
+  X,
 } from "lucide-react";
 import Link from "next/link";
+import PaymentReceiptModal from "@/components/PaymentReceiptModal";
 
 export default function ReceivablesDashboardPage() {
   const [report, setReport] = useState<any | null>(null);
@@ -22,6 +26,16 @@ export default function ReceivablesDashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [asOfDate, setAsOfDate] = useState("");
   const [search, setSearch] = useState("");
+
+  // Inline Collect Payment & Receipt Modal State
+  const [collectInvoice, setCollectInvoice] = useState<any | null>(null);
+  const [collectAmount, setCollectAmount] = useState("");
+  const [collectMethod, setCollectMethod] = useState("UPI");
+  const [collectRef, setCollectRef] = useState("");
+  const [collectNotes, setCollectNotes] = useState("");
+  const [collecting, setCollecting] = useState(false);
+  const [receiptDoc, setReceiptDoc] = useState<any | null>(null);
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
 
   useEffect(() => {
     fetchReceivables();
@@ -51,6 +65,64 @@ export default function ReceivablesDashboardPage() {
   function handleDateChange(e: React.FormEvent) {
     e.preventDefault();
     fetchReceivables(asOfDate);
+  }
+
+  function openCollectModal(inv: any) {
+    setError(null);
+    setCollectAmount(String(Math.round(Number(inv.balanceAmount || 0) * 100) / 100));
+    setCollectMethod("UPI");
+    setCollectRef("");
+    setCollectNotes(`Payment for ${inv.invoiceNumber}`);
+    setCollectInvoice(inv);
+  }
+
+  async function handleCollectSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!collectInvoice) return;
+    const amt = Math.round(Number(collectAmount || 0) * 100) / 100;
+    if (!amt || amt <= 0) {
+      setError("Payment amount must be greater than zero.");
+      return;
+    }
+
+    setCollecting(true);
+    setError(null);
+    try {
+      const due = Math.round(Number(collectInvoice.balanceAmount || amt) * 100) / 100;
+      const allocated = Math.round(Math.min(amt, Math.max(0, due)) * 100) / 100;
+      const res = await fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId: collectInvoice.customerId,
+          amount: amt,
+          paymentMethod: collectMethod,
+          referenceNumber: collectRef.trim() || null,
+          notes: collectNotes.trim() || null,
+          allocationMode: allocated > 0 ? "MANUAL" : "NONE",
+          allocations: allocated > 0 ? [{ saleId: collectInvoice.id, amount: allocated }] : [],
+          acceptAdvance: amt > due,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to record payment");
+
+      setCollectInvoice(null);
+      await fetchReceivables(asOfDate || undefined);
+
+      if (data.payment?.id) {
+        const recRes = await fetch(`/api/payments/${data.payment.id}/receipt`);
+        const recData = await recRes.json();
+        if (recRes.ok && recData.receipt) {
+          setReceiptDoc(recData.receipt);
+          setShowReceiptModal(true);
+        }
+      }
+    } catch (err: any) {
+      setError(err.message || "Failed to record payment");
+    } finally {
+      setCollecting(false);
+    }
   }
 
   const filteredInvoices = (report?.invoices || []).filter((inv: any) => {
@@ -374,12 +446,14 @@ export default function ReceivablesDashboardPage() {
                         ₹{Number(inv.balanceAmount).toLocaleString("en-IN")}
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <Link
-                          href="/dashboard/payments"
-                          className="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold"
+                        <button
+                          type="button"
+                          onClick={() => openCollectModal(inv)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors"
                         >
-                          Collect
-                        </Link>
+                          <CreditCard className="w-3 h-3" />
+                          <span>Collect</span>
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -389,6 +463,118 @@ export default function ReceivablesDashboardPage() {
           </div>
         </>
       )}
+
+      {/* Collect Payment Modal */}
+      {collectInvoice && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">
+                    Collect Payment &amp; Generate Receipt
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {collectInvoice.invoiceNumber} • {collectInvoice.customerName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCollectInvoice(null)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCollectSubmit} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Amount (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={collectAmount}
+                    onChange={(e) => setCollectAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-brand-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Method *
+                  </label>
+                  <select
+                    value={collectMethod}
+                    onChange={(e) => setCollectMethod(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-brand-600"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="CHEQUE">Cheque</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reference / UTR (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={collectRef}
+                  onChange={(e) => setCollectRef(e.target.value)}
+                  placeholder="e.g. UPI transaction ID"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={collectNotes}
+                  onChange={(e) => setCollectNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setCollectInvoice(null)}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={collecting}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow disabled:opacity-50"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>{collecting ? "Recording..." : "Save & Generate Receipt"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <PaymentReceiptModal
+        open={showReceiptModal}
+        receiptDoc={receiptDoc}
+        onClose={() => setShowReceiptModal(false)}
+      />
     </div>
   );
 }

@@ -41,4 +41,11 @@ export const updateSaleSchema = z.object({
 
 export const finalizeSaleSchema = z.object({
   notes: z.string().optional().nullable(),
+  paymentOption: z.enum(["FULL", "PARTIAL", "DUE"]).optional().default("DUE"),
+  paidAmount: z.number().nonnegative().optional(),
+  paymentMethod: z
+    .enum(["CASH", "UPI", "BANK_TRANSFER", "CHEQUE", "CREDIT_UDHAAR", "OTHER"])
+    .optional(),
+  referenceNumber: z.string().max(100).optional().nullable(),
+  dueDate: z.string().optional().nullable(),
 });
