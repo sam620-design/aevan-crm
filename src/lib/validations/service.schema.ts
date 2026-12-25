@@ -4,6 +4,7 @@ import {
   ServiceStatus,
   ServiceCategory,
   ServiceBillingStatus,
+  PaymentMethod,
 } from "@prisma/client";
 import { normalizePhone } from "./customer.schema";
 
@@ -76,6 +77,10 @@ export const updateServiceStatusSchema = z.object({
     .refine((val) => !val || !isNaN(Date.parse(val)), {
       message: "Valid follow-up date required",
     }),
+  paymentOption: z.enum(["FULL", "PARTIAL", "DUE"]).optional().default("DUE"),
+  paidAmount: z.coerce.number().nonnegative().optional(),
+  paymentMethod: z.nativeEnum(PaymentMethod).optional(),
+  referenceNumber: z.string().max(100).optional().nullable(),
 });
 
 export const assignServiceStaffSchema = z.object({

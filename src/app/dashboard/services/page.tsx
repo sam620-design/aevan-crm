@@ -100,6 +100,10 @@ export default function ServicesPage() {
   const [finalPrice, setFinalPrice] = useState<number | "">("");
   const [completionNotes, setCompletionNotes] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
+  const [completePaymentOption, setCompletePaymentOption] = useState<"FULL" | "PARTIAL" | "DUE">("FULL");
+  const [completePaidAmount, setCompletePaidAmount] = useState("");
+  const [completePayMethod, setCompletePayMethod] = useState("UPI");
+  const [completePayRef, setCompletePayRef] = useState("");
 
   // Payment & Receipt Modal State
   const [paymentModalService, setPaymentModalService] = useState<CleaningServiceItem | null>(null);
@@ -297,6 +301,17 @@ export default function ServicesPage() {
         followUpDate: followUpDate || undefined,
       };
 
+      if (actionModal.type === "COMPLETED") {
+        payload.paymentOption = completePaymentOption;
+        if (completePaymentOption === "PARTIAL") {
+          payload.paidAmount = Number(completePaidAmount || 0);
+        }
+        if (completePaymentOption !== "DUE") {
+          payload.paymentMethod = completePayMethod;
+          payload.referenceNumber = completePayRef.trim() || null;
+        }
+      }
+
       const res = await fetch(`/api/services/${actionModal.service.id}/status`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -313,7 +328,14 @@ export default function ServicesPage() {
       setFinalPrice("");
       setCompletionNotes("");
       setFollowUpDate("");
-      fetchServices();
+      setCompletePaymentOption("FULL");
+      setCompletePaidAmount("");
+      setCompletePayRef("");
+      await fetchServices();
+      if (data.receipt) {
+        setServiceReceiptDoc(data.receipt);
+        setShowServiceReceiptModal(true);
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -738,6 +760,10 @@ export default function ServicesPage() {
                       <button
                         onClick={() => {
                           setFinalPrice(job.estimatedPrice);
+                          setCompletePaymentOption("FULL");
+                          setCompletePaidAmount(String(job.estimatedPrice || ""));
+                          setCompletePayMethod("UPI");
+                          setCompletePayRef("");
                           setActionModal({ type: "COMPLETED", service: job });
                         }}
                         className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center gap-1"
@@ -1204,6 +1230,97 @@ export default function ServicesPage() {
                           onChange={(e) => setFollowUpDate(e.target.value)}
                           className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-brand-500 focus:outline-none"
                         />
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Payment Status *
+                        </label>
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            { id: "FULL" as const, label: "Full Paid", sub: "100% now" },
+                            { id: "PARTIAL" as const, label: "Partial Paid", sub: "Part now, rest due" },
+                            { id: "DUE" as const, label: "Due / Unpaid", sub: "Pay later" },
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setCompletePaymentOption(opt.id)}
+                              className={`p-2 rounded-xl border text-left transition-all ${
+                                completePaymentOption === opt.id
+                                  ? "bg-slate-900 text-white border-slate-900"
+                                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                              }`}
+                            >
+                              <div className="text-xs font-bold">{opt.label}</div>
+                              <div
+                                className={`text-[10px] ${
+                                  completePaymentOption === opt.id ? "text-slate-300" : "text-slate-500"
+                                }`}
+                              >
+                                {opt.sub}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+
+                        {completePaymentOption === "PARTIAL" && (
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Amount Paid Now (₹) *
+                            </label>
+                            <input
+                              type="number"
+                              required
+                              min="0.01"
+                              step="0.01"
+                              max={Math.max(0.01, Number(finalPrice || 0) - 0.01)}
+                              value={completePaidAmount}
+                              onChange={(e) => setCompletePaidAmount(e.target.value)}
+                              className="w-full px-3 py-2 text-xs font-bold border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:border-brand-600"
+                            />
+                            <p className="text-[11px] text-amber-700 mt-1">
+                              Remaining Due: ₹
+                              {Math.max(
+                                0,
+                                Number(finalPrice || 0) - Number(completePaidAmount || 0)
+                              ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            </p>
+                          </div>
+                        )}
+
+                        {completePaymentOption !== "DUE" && (
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                Payment Method
+                              </label>
+                              <select
+                                value={completePayMethod}
+                                onChange={(e) => setCompletePayMethod(e.target.value)}
+                                className="w-full px-3 py-2 text-xs font-semibold border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:border-brand-600"
+                              >
+                                <option value="CASH">Cash</option>
+                                <option value="UPI">UPI</option>
+                                <option value="BANK_TRANSFER">Bank Transfer</option>
+                                <option value="CHEQUE">Cheque</option>
+                                <option value="OTHER">Other</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                Reference / UTR
+                              </label>
+                              <input
+                                type="text"
+                                value={completePayRef}
+                                onChange={(e) => setCompletePayRef(e.target.value)}
+                                placeholder="Optional"
+                                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:border-brand-600"
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

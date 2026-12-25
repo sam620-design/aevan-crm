@@ -27,6 +27,7 @@ export async function POST(
       success: true,
       service: updated,
       followUpService: updated.followUpService || null,
+      receipt: updated.receipt || null,
     });
   } catch (error: any) {
     console.error("Service status POST error:", error);

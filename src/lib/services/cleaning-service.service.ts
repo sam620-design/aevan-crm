@@ -4,12 +4,22 @@ import {
   Role,
   ModuleName,
   ActionName,
+  Prisma,
   ServiceStatus,
   ServiceCategory,
   ServiceBillingStatus,
   StaffAccessType,
+  AllocationType,
+  LedgerEntryType,
+  PaymentMethod,
+  PaymentStatus,
+  PaymentVerificationStatus,
+  SaleApprovalStatus,
+  SalePaymentStatus,
 } from "@prisma/client";
 import { hasPermission } from "../permissions";
+import { getPaymentReceiptDocument, round2 } from "./payment.service";
+import { generateUniqueSaleNumber } from "./sale.service";
 import {
   canUserAccessStaffData,
   getAuthorizedStaffIdsForUser,
@@ -43,6 +53,10 @@ export interface UpdateServiceStatusInput {
   afterPhotos?: string[];
   materialsUsed?: any;
   followUpDate?: string | Date | null;
+  paymentOption?: "FULL" | "PARTIAL" | "DUE";
+  paidAmount?: number;
+  paymentMethod?: PaymentMethod;
+  referenceNumber?: string | null;
 }
 
 /**
@@ -297,6 +311,257 @@ export async function getCleaningServiceById(
   return service;
 }
 
+export async function recordServicePaymentInTx(
+  tx: Prisma.TransactionClient,
+  user: SessionUser,
+  service: {
+    id: string;
+    serviceNumber: string;
+    category: ServiceCategory;
+    customerId: string | null;
+    customerName: string;
+    customerPhone: string;
+    customerEmail: string | null;
+    serviceAddress: string;
+    estimatedPrice: any;
+    finalPrice: any;
+    saleId: string | null;
+  },
+  input: {
+    amount: number;
+    paymentMethod: PaymentMethod;
+    referenceNumber?: string | null;
+    notes?: string | null;
+  }
+) {
+  const payAmount = round2(input.amount);
+  if (payAmount <= 0) throw new Error("Payment amount must be greater than zero.");
+
+  // 1. Ensure Customer exists
+  let customerId = service.customerId;
+  if (!customerId) {
+    const existingCustomer = await tx.customer.findFirst({
+      where: { phone: service.customerPhone },
+    });
+    if (existingCustomer) {
+      customerId = existingCustomer.id;
+    } else {
+      const count = await tx.customer.count();
+      let codeNum = 1001 + count;
+      let customerCode = `CUST-${String(codeNum).padStart(4, "0")}`;
+      while (await tx.customer.findUnique({ where: { customerCode } })) {
+        codeNum++;
+        customerCode = `CUST-${String(codeNum).padStart(4, "0")}`;
+      }
+      const createdCustomer = await tx.customer.create({
+        data: {
+          customerCode,
+          name: service.customerName,
+          phone: service.customerPhone,
+          email: service.customerEmail || null,
+          billingAddress: service.serviceAddress,
+          shippingAddress: service.serviceAddress,
+          createdById: user.id,
+        },
+      });
+      customerId = createdCustomer.id;
+    }
+  }
+
+  // 2. Ensure Sale / Invoice exists for this Cleaning Service
+  let sale = service.saleId
+    ? await tx.sale.findUnique({ where: { id: service.saleId } })
+    : null;
+
+  if (!sale) {
+    const saleNumber = await generateUniqueSaleNumber(tx);
+    const config = await tx.companyConfig.upsert({
+      where: { id: "default" },
+      update: { nextInvoiceNumber: { increment: 1 } },
+      create: { id: "default", nextInvoiceNumber: 1002 },
+    });
+
+    let invNum = (config.nextInvoiceNumber || 1001) - 1;
+    const invPrefix = config.invoicePrefix || "INV-";
+    let invoiceNumber = `${invPrefix}${String(invNum).padStart(4, "0")}`;
+    while (await tx.sale.findUnique({ where: { invoiceNumber }, select: { id: true } })) {
+      invNum++;
+      invoiceNumber = `${invPrefix}${String(invNum).padStart(4, "0")}`;
+    }
+    if (invNum >= config.nextInvoiceNumber) {
+      await tx.companyConfig.update({
+        where: { id: "default" },
+        data: { nextInvoiceNumber: invNum + 1 },
+      });
+    }
+
+    const serviceTotal = round2(
+      Number(service.finalPrice ?? service.estimatedPrice ?? 0) || payAmount
+    );
+
+    sale = await tx.sale.create({
+      data: {
+        saleNumber,
+        invoiceNumber,
+        customerId,
+        customerName: service.customerName,
+        billingAddress: service.serviceAddress,
+        shippingAddress: service.serviceAddress,
+        subtotal: serviceTotal,
+        discount: 0,
+        tax: 0,
+        deliveryCharges: 0,
+        grandTotal: serviceTotal,
+        paidAmount: 0,
+        balanceAmount: serviceTotal,
+        isFinalized: true,
+        finalizedAt: new Date(),
+        finalizedById: user.id,
+        paymentStatus: SalePaymentStatus.UNPAID,
+        approvalStatus: SaleApprovalStatus.AUTO_APPROVED,
+        createdById: user.id,
+        notes: `Cleaning Service ${service.serviceNumber} (${service.category})`,
+      },
+    });
+
+    const lastLedger = await tx.customerLedger.findFirst({
+      where: { customerId },
+      orderBy: { createdAt: "desc" },
+    });
+    const prevBalance = lastLedger ? Number(lastLedger.balance) : 0;
+
+    await tx.customerLedger.create({
+      data: {
+        customerId,
+        entryType: LedgerEntryType.SALE_INVOICE,
+        referenceId: sale.id,
+        referenceNumber: invoiceNumber,
+        debit: serviceTotal,
+        credit: 0,
+        balance: round2(prevBalance + serviceTotal),
+        description: `Service Invoice ${invoiceNumber} for ${service.serviceNumber}`,
+        createdById: user.id,
+      },
+    });
+  }
+
+  const currentBalance = round2(Number(sale.balanceAmount));
+  const allocateAmt = round2(Math.min(payAmount, Math.max(0, currentBalance)));
+  const unallocatedAmt = round2(Math.max(0, payAmount - allocateAmt));
+
+  // 3. Collision-safe Receipt Number & Payment
+  const payConfig = await tx.companyConfig.upsert({
+    where: { id: "default" },
+    update: { nextReceiptNumber: { increment: 1 } },
+    create: { id: "default", nextReceiptNumber: 1002 },
+  });
+  let recNum = (payConfig.nextReceiptNumber || 1001) - 1;
+  const recPrefix = payConfig.receiptPrefix || "REC-";
+  let receiptNumber = `${recPrefix}${String(recNum).padStart(4, "0")}`;
+  while (await tx.payment.findUnique({ where: { receiptNumber }, select: { id: true } })) {
+    recNum++;
+    receiptNumber = `${recPrefix}${String(recNum).padStart(4, "0")}`;
+  }
+  if (recNum >= payConfig.nextReceiptNumber) {
+    await tx.companyConfig.update({
+      where: { id: "default" },
+      data: { nextReceiptNumber: recNum + 1 },
+    });
+  }
+
+  const payment = await tx.payment.create({
+    data: {
+      receiptNumber,
+      paymentReference: receiptNumber,
+      customerId,
+      amount: payAmount,
+      unallocatedAmount: unallocatedAmt,
+      paymentMethod: input.paymentMethod,
+      referenceNumber: input.referenceNumber || null,
+      notes: input.notes || `Payment for Cleaning Service ${service.serviceNumber}`,
+      status: PaymentStatus.POSTED,
+      verificationStatus: PaymentVerificationStatus.VERIFIED,
+      verifiedById: user.id,
+      verifiedAt: new Date(),
+      createdById: user.id,
+    },
+  });
+
+  if (allocateAmt > 0) {
+    await tx.paymentAllocation.create({
+      data: {
+        paymentId: payment.id,
+        saleId: sale.id,
+        customerId,
+        allocatedAmount: allocateAmt,
+        allocationType: AllocationType.MANUAL,
+        createdById: user.id,
+      },
+    });
+  }
+
+  if (unallocatedAmt > 0) {
+    await tx.customer.update({
+      where: { id: customerId },
+      data: { advanceBalance: { increment: unallocatedAmt } },
+    });
+  }
+
+  const newPaid = round2(Number(sale.paidAmount) + allocateAmt);
+  const newBalance = round2(Math.max(0, Number(sale.grandTotal) - newPaid));
+  const newSalePaymentStatus =
+    newBalance <= 0.01
+      ? SalePaymentStatus.PAID
+      : newPaid > 0
+        ? SalePaymentStatus.PARTIAL
+        : SalePaymentStatus.UNPAID;
+
+  await tx.sale.update({
+    where: { id: sale.id },
+    data: {
+      paidAmount: newPaid,
+      balanceAmount: newBalance,
+      paymentStatus: newSalePaymentStatus,
+    },
+  });
+
+  const latestLedger = await tx.customerLedger.findFirst({
+    where: { customerId },
+    orderBy: { createdAt: "desc" },
+  });
+  const prevLedgerBal = latestLedger ? Number(latestLedger.balance) : 0;
+
+  await tx.customerLedger.create({
+    data: {
+      customerId,
+      entryType: LedgerEntryType.PAYMENT_RECEIPT,
+      referenceId: payment.id,
+      referenceNumber: receiptNumber,
+      debit: 0,
+      credit: payAmount,
+      balance: round2(prevLedgerBal - payAmount),
+      description: `Payment ${receiptNumber} for ${service.serviceNumber}`,
+      createdById: user.id,
+    },
+  });
+
+  const newServiceBillingStatus =
+    newBalance <= 0.01
+      ? ServiceBillingStatus.PAID
+      : ServiceBillingStatus.PARTIALLY_PAID;
+
+  await tx.cleaningService.update({
+    where: { id: service.id },
+    data: {
+      customerId,
+      saleId: sale.id,
+      billingStatus: newServiceBillingStatus,
+    },
+  });
+
+  return { payment, saleId: sale.id, receiptNumber, billingStatus: newServiceBillingStatus };
+}
+
 /**
  * Validates and transitions a service's lifecycle status.
  * SCHEDULED -> ARRIVED -> IN_PROGRESS -> COMPLETED
@@ -326,7 +591,7 @@ export async function updateServiceStatus(
     throw new Error("FORBIDDEN: Only Superadmin can reopen a finalized or cancelled service");
   }
 
-  const { updated, followUpService } = await prisma.$transaction(async (tx) => {
+  const { updated, followUpService, paymentId } = await prisma.$transaction(async (tx) => {
     const updatedService = await tx.cleaningService.update({
       where: { id },
       data: {
@@ -346,6 +611,38 @@ export async function updateServiceStatus(
         assignedStaff: { select: { id: true, name: true, email: true, phone: true } },
       },
     });
+
+    let recordedPaymentId: string | null = null;
+    if (input.status === ServiceStatus.COMPLETED) {
+      const total = round2(
+        Number(updatedService.finalPrice ?? updatedService.estimatedPrice ?? 0)
+      );
+      const opt = input.paymentOption || "DUE";
+      let payAmt = 0;
+
+      if (opt === "FULL") {
+        payAmt = total;
+      } else if (opt === "PARTIAL") {
+        const reqAmt = round2(Number(input.paidAmount || 0));
+        if (reqAmt <= 0 || reqAmt >= total) {
+          throw new Error(
+            `Partial payment amount must be greater than ₹0 and less than ₹${total}.`
+          );
+        }
+        payAmt = reqAmt;
+      }
+
+      if (payAmt > 0) {
+        const payResult = await recordServicePaymentInTx(tx, caller, updatedService, {
+          amount: payAmt,
+          paymentMethod: input.paymentMethod || PaymentMethod.CASH,
+          referenceNumber: input.referenceNumber || null,
+          notes: `Payment on completion of ${updatedService.serviceNumber}`,
+        });
+        recordedPaymentId = payResult.payment.id;
+        updatedService.billingStatus = payResult.billingStatus;
+      }
+    }
 
     let createdFollowUp = null;
     if (input.status === ServiceStatus.COMPLETED && input.followUpDate) {
@@ -389,8 +686,10 @@ export async function updateServiceStatus(
       });
     }
 
-    return { updated: updatedService, followUpService: createdFollowUp };
+    return { updated: updatedService, followUpService: createdFollowUp, paymentId: recordedPaymentId };
   });
+
+  const receipt = paymentId ? await getPaymentReceiptDocument(caller, paymentId) : null;
 
   await logAuditEvent({
     userId: caller.id,
@@ -420,7 +719,7 @@ export async function updateServiceStatus(
     });
   }
 
-  return { ...updated, followUpService };
+  return { ...updated, followUpService, receipt };
 }
 
 /**
