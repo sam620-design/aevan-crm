@@ -33,6 +33,7 @@ import {
   Undo2,
   Wallet,
   Sparkles,
+  TrendingUp,
 } from "lucide-react";
 import { SessionUser } from "@/lib/auth";
 
@@ -147,6 +148,7 @@ export default function DashboardShell({
       icon: FolderArchive,
       children: [
         { label: "Reminders & Calls", href: "/dashboard/followups", icon: CalendarCheck },
+        { label: "Team Performance", href: "/dashboard/performance", icon: TrendingUp },
         { label: "Profit & Reports", href: "/dashboard/reports", icon: BarChart3 },
         { label: "Files & Photos", href: "/dashboard/documents", icon: FolderArchive },
       ],
