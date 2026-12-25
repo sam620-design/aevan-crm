@@ -6,6 +6,35 @@ import { logAuditEvent } from "@/lib/audit";
 import { calculateOrderTotals } from "./order.service";
 
 /**
+ * Atomically allocates a collision-free Sale number using CompanyConfig.nextSaleNumber.
+ */
+export async function generateUniqueSaleNumber(tx: Prisma.TransactionClient): Promise<string> {
+  const config = await tx.companyConfig.upsert({
+    where: { id: "default" },
+    update: { nextSaleNumber: { increment: 1 } },
+    create: { id: "default", nextSaleNumber: 1002 },
+  });
+
+  const prefix = config.salePrefix || "SAL-";
+  let num = (config.nextSaleNumber || 1001) - 1;
+  let saleNumber = `${prefix}${num}`;
+
+  while (await tx.sale.findUnique({ where: { saleNumber }, select: { id: true } })) {
+    num++;
+    saleNumber = `${prefix}${num}`;
+  }
+
+  if (num >= config.nextSaleNumber) {
+    await tx.companyConfig.update({
+      where: { id: "default" },
+      data: { nextSaleNumber: num + 1 },
+    });
+  }
+
+  return saleNumber;
+}
+
+/**
  * 1. Fetch Sales with Data Scope Enforcement & Cost Masking
  */
 export async function getSales(
@@ -212,11 +241,8 @@ export async function createDirectSale(
   // Calculate totals
   const totals = calculateOrderTotals(data.items, data.deliveryCharges || 0);
 
-  // Generate unique saleNumber
-  const count = await prisma.sale.count();
-  const saleNumber = `SAL-${1001 + count}`;
-
   const sale = await prisma.$transaction(async (tx) => {
+    const saleNumber = await generateUniqueSaleNumber(tx);
     return tx.sale.create({
       data: {
         saleNumber,
@@ -307,8 +333,7 @@ export async function createSaleFromOrder(user: SessionUser, orderId: string) {
       );
     }
 
-    const count = await tx.sale.count();
-    const saleNumber = `SAL-${1001 + count}`;
+    const saleNumber = await generateUniqueSaleNumber(tx);
 
     // Create Sale record with preserved Order reference
     const sale = await tx.sale.create({

@@ -4,6 +4,7 @@ import { hasPermission, isSuperadmin } from "@/lib/permissions";
 import { ModuleName, ActionName, DataScope, Prisma, QuotationStatus } from "@prisma/client";
 import { logAuditEvent } from "@/lib/audit";
 import { calculateOrderTotals } from "./order.service";
+import { generateUniqueSaleNumber } from "./sale.service";
 
 /**
  * 1. Fetch Quotations with Scope Enforcement
@@ -374,8 +375,7 @@ export async function convertQuotationToSale(user: SessionUser, quotationId: str
       );
     }
 
-    const count = await tx.sale.count();
-    const saleNumber = `SAL-${1001 + count}`;
+    const saleNumber = await generateUniqueSaleNumber(tx);
 
     const sale = await tx.sale.create({
       data: {
