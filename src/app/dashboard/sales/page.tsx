@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import PaymentReceiptModal from "@/components/PaymentReceiptModal";
 import {
   Receipt,
   Clock,
@@ -108,6 +109,16 @@ export default function SalesPage() {
   const [selectedDetailSale, setSelectedDetailSale] = useState<Sale | null>(null);
   const [deleteConfirmSale, setDeleteConfirmSale] = useState<Sale | null>(null);
   const [deletingSale, setDeletingSale] = useState(false);
+
+  // Payment & Receipt Modal State
+  const [paymentModalSale, setPaymentModalSale] = useState<Sale | null>(null);
+  const [payAmount, setPayAmount] = useState<string>("");
+  const [payMethod, setPayMethod] = useState<string>("UPI");
+  const [payRef, setPayRef] = useState("");
+  const [payNotes, setPayNotes] = useState("");
+  const [recordingPayment, setRecordingPayment] = useState(false);
+  const [receiptDoc, setReceiptDoc] = useState<any | null>(null);
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
 
   // Direct sale form
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
@@ -296,6 +307,106 @@ export default function SalesPage() {
       setShowInvoiceModal(true);
     } catch (err: any) {
       setErrorMsg(err.message);
+    }
+  }
+
+  function openPaymentModal(sale: Sale) {
+    setErrorMsg(null);
+    const due = Number(sale.balanceAmount ?? sale.grandTotal ?? 0);
+    setPayAmount(due > 0 ? String(due) : "");
+    setPayMethod("UPI");
+    setPayRef("");
+    setPayNotes(`Payment for ${sale.invoiceNumber || sale.saleNumber}`);
+    setPaymentModalSale(sale);
+  }
+
+  async function handleRecordSalePayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!paymentModalSale) return;
+    const amt = Number(payAmount);
+    if (!amt || amt <= 0) {
+      setErrorMsg("Payment amount must be greater than zero.");
+      return;
+    }
+
+    setRecordingPayment(true);
+    setErrorMsg(null);
+    try {
+      let targetSale = paymentModalSale;
+      if (!targetSale.isFinalized) {
+        const finRes = await fetch(`/api/sales/${targetSale.id}/finalize`, { method: "POST" });
+        const finData = await finRes.json();
+        if (!finRes.ok) throw new Error(finData.error || "Failed to finalize sale before payment");
+        targetSale = finData.sale;
+      }
+
+      const due = Number(targetSale.balanceAmount ?? targetSale.grandTotal ?? amt);
+      const allocated = Math.min(amt, Math.max(0, due));
+
+      const res = await fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId: targetSale.customer.id,
+          amount: amt,
+          paymentMethod: payMethod,
+          referenceNumber: payRef.trim() || null,
+          notes: payNotes.trim() || null,
+          allocationMode: allocated > 0 ? "MANUAL" : "NONE",
+          allocations: allocated > 0 ? [{ saleId: targetSale.id, amount: allocated }] : [],
+          acceptAdvance: amt > due,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to record payment");
+
+      setPaymentModalSale(null);
+      setSuccessMsg(`Payment recorded (${data.payment?.receiptNumber || "Receipt generated"})!`);
+      await fetchInitialData();
+
+      if (data.payment?.id) {
+        const recRes = await fetch(`/api/payments/${data.payment.id}/receipt`);
+        const recData = await recRes.json();
+        if (recRes.ok && recData.receipt) {
+          setReceiptDoc(recData.receipt);
+          setShowReceiptModal(true);
+        }
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to record payment");
+    } finally {
+      setRecordingPayment(false);
+    }
+  }
+
+  async function handleViewSaleReceipt(sale: Sale) {
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/payments?customerId=${sale.customer.id}&limit=50`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load payments");
+
+      const list: any[] = data.data || data.payments || [];
+      const matching = list.find(
+        (p) =>
+          p.status !== "REVERSED" &&
+          Array.isArray(p.allocations) &&
+          p.allocations.some((a: any) => a.saleId === sale.id && !a.isReversed)
+      );
+
+      if (!matching) {
+        throw new Error("No active payment receipt found for this sale.");
+      }
+
+      const recRes = await fetch(`/api/payments/${matching.id}/receipt`);
+      const recData = await recRes.json();
+      if (!recRes.ok) throw new Error(recData.error || "Failed to load receipt");
+
+      setReceiptDoc(recData.receipt);
+      setShowReceiptModal(true);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to load receipt");
     }
   }
 
@@ -610,6 +721,24 @@ export default function SalesPage() {
                           >
                             <Printer className="w-3.5 h-3.5" />
                           </button>
+                          {Number(s.balanceAmount ?? s.grandTotal) > 0 && (
+                            <button
+                              onClick={() => openPaymentModal(s)}
+                              className="p-1.5 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded-lg transition-colors"
+                              title="Receive Payment & Generate Receipt"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {Number(s.paidAmount ?? 0) > 0 && (
+                            <button
+                              onClick={() => handleViewSaleReceipt(s)}
+                              className="p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors"
+                              title="View Payment Receipt"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             onClick={() => setSelectedDetailSale(s)}
                             className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
@@ -743,13 +872,33 @@ export default function SalesPage() {
                       </button>
                     </>
                   ) : (
-                    <button
-                      onClick={() => handleViewInvoice(s.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-colors"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Print Tax Invoice</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        onClick={() => handleViewInvoice(s.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-colors"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Invoice</span>
+                      </button>
+                      {Number(s.balanceAmount ?? s.grandTotal) > 0 && (
+                        <button
+                          onClick={() => openPaymentModal(s)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>Receive Payment</span>
+                        </button>
+                      )}
+                      {Number(s.paidAmount ?? 0) > 0 && (
+                        <button
+                          onClick={() => handleViewSaleReceipt(s)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-semibold transition-colors"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                          <span>Receipt</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -1558,13 +1707,41 @@ export default function SalesPage() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setSelectedDetailSale(null)}
                   className="px-4 py-2 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50"
                 >
                   Close
                 </button>
+
+                {Number(selectedDetailSale.balanceAmount ?? selectedDetailSale.grandTotal) > 0 && (
+                  <button
+                    onClick={() => {
+                      const s = selectedDetailSale;
+                      setSelectedDetailSale(null);
+                      openPaymentModal(s);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow transition-colors"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>Receive Payment</span>
+                  </button>
+                )}
+
+                {Number(selectedDetailSale.paidAmount ?? 0) > 0 && (
+                  <button
+                    onClick={() => {
+                      const s = selectedDetailSale;
+                      setSelectedDetailSale(null);
+                      handleViewSaleReceipt(s);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow transition-colors"
+                  >
+                    <Receipt className="w-4 h-4" />
+                    <span>View Receipt</span>
+                  </button>
+                )}
 
                 {selectedDetailSale.isFinalized ? (
                   <button
@@ -1638,6 +1815,118 @@ export default function SalesPage() {
           </div>
         </div>
       )}
+      {/* RECEIVE PAYMENT & GENERATE RECEIPT MODAL */}
+      {paymentModalSale && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">
+                    Receive Payment &amp; Generate Receipt
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {paymentModalSale.invoiceNumber || paymentModalSale.saleNumber} •{" "}
+                    {paymentModalSale.customerName || paymentModalSale.customer?.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentModalSale(null)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRecordSalePayment} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Amount (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-brand-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Payment Method *
+                  </label>
+                  <select
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-brand-600"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="CHEQUE">Cheque</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reference / UTR / Cheque # (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={payRef}
+                  onChange={(e) => setPayRef(e.target.value)}
+                  placeholder="e.g. UPI transaction ID"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setPaymentModalSale(null)}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={recordingPayment}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow disabled:opacity-50"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>{recordingPayment ? "Recording..." : "Save & Generate Receipt"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <PaymentReceiptModal
+        open={showReceiptModal}
+        receiptDoc={receiptDoc}
+        onClose={() => setShowReceiptModal(false)}
+      />
     </div>
   );
 }

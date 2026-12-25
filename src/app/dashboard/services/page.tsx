@@ -25,7 +25,10 @@ import {
   Edit2,
   Trash2,
   MessageCircle,
+  CreditCard,
+  Receipt,
 } from "lucide-react";
+import PaymentReceiptModal from "@/components/PaymentReceiptModal";
 
 interface CleaningServiceItem {
   id: string;
@@ -97,6 +100,16 @@ export default function ServicesPage() {
   const [finalPrice, setFinalPrice] = useState<number | "">("");
   const [completionNotes, setCompletionNotes] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
+
+  // Payment & Receipt Modal State
+  const [paymentModalService, setPaymentModalService] = useState<CleaningServiceItem | null>(null);
+  const [servicePayAmount, setServicePayAmount] = useState("");
+  const [servicePayMethod, setServicePayMethod] = useState("UPI");
+  const [servicePayRef, setServicePayRef] = useState("");
+  const [servicePayNotes, setServicePayNotes] = useState("");
+  const [recordingServicePayment, setRecordingServicePayment] = useState(false);
+  const [serviceReceiptDoc, setServiceReceiptDoc] = useState<any | null>(null);
+  const [showServiceReceiptModal, setShowServiceReceiptModal] = useState(false);
 
   // Edit Modal State
   const [editModalService, setEditModalService] = useState<CleaningServiceItem | null>(null);
@@ -305,6 +318,67 @@ export default function ServicesPage() {
       setError(err.message);
     } finally {
       setTransitioning(false);
+    }
+  };
+
+  const openServicePaymentModal = (job: CleaningServiceItem) => {
+    setError(null);
+    const amt = Number(job.finalPrice || job.estimatedPrice || 0);
+    setServicePayAmount(amt > 0 ? String(amt) : "");
+    setServicePayMethod("UPI");
+    setServicePayRef("");
+    setServicePayNotes(`Payment for Cleaning Service ${job.serviceNumber}`);
+    setPaymentModalService(job);
+  };
+
+  const handleRecordServicePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModalService) return;
+    const amt = Number(servicePayAmount);
+    if (!amt || amt <= 0) {
+      setError("Payment amount must be greater than zero.");
+      return;
+    }
+
+    setRecordingServicePayment(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/services/${paymentModalService.id}/payment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: amt,
+          paymentMethod: servicePayMethod,
+          referenceNumber: servicePayRef.trim() || null,
+          notes: servicePayNotes.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to record service payment");
+
+      setPaymentModalService(null);
+      await fetchServices();
+      if (data.receipt) {
+        setServiceReceiptDoc(data.receipt);
+        setShowServiceReceiptModal(true);
+      }
+    } catch (err: any) {
+      setError(err.message || "Failed to record service payment");
+    } finally {
+      setRecordingServicePayment(false);
+    }
+  };
+
+  const handleViewServiceReceipt = async (job: CleaningServiceItem) => {
+    setError(null);
+    try {
+      const res = await fetch(`/api/services/${job.id}/payment`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load receipt");
+      setServiceReceiptDoc(data.receipt);
+      setShowServiceReceiptModal(true);
+    } catch (err: any) {
+      setError(err.message || "Failed to load receipt");
     }
   };
 
@@ -580,6 +654,21 @@ export default function ServicesPage() {
                       <span className="flex items-center gap-1 font-semibold text-emerald-700">
                         ₹{Number(job.finalPrice || job.estimatedPrice).toLocaleString("en-IN")}
                       </span>
+                      <span
+                        className={`px-2 py-0.5 text-[10px] font-bold rounded-full border ${
+                          job.billingStatus === "PAID"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : job.billingStatus === "PARTIALLY_PAID"
+                              ? "bg-amber-50 text-amber-700 border-amber-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
+                        }`}
+                      >
+                        {job.billingStatus === "PAID"
+                          ? "Paid"
+                          : job.billingStatus === "PARTIALLY_PAID"
+                            ? "Partial"
+                            : "Unpaid"}
+                      </span>
                     </div>
 
                     {job.assignedStaff && (
@@ -664,6 +753,28 @@ export default function ServicesPage() {
                         className="px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                       >
                         Cancel
+                      </button>
+                    )}
+
+                    {job.status !== "CANCELLED" && job.billingStatus !== "PAID" && (
+                      <button
+                        onClick={() => openServicePaymentModal(job)}
+                        className="px-2.5 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center gap-1"
+                        title="Collect Payment & Generate Receipt"
+                      >
+                        <CreditCard className="w-3 h-3" />
+                        Collect Payment
+                      </button>
+                    )}
+
+                    {(job.billingStatus === "PAID" || job.billingStatus === "PARTIALLY_PAID") && (
+                      <button
+                        onClick={() => handleViewServiceReceipt(job)}
+                        className="px-2.5 py-1.5 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg transition-colors flex items-center gap-1"
+                        title="View Payment Receipt"
+                      >
+                        <Receipt className="w-3 h-3" />
+                        Receipt
                       </button>
                     )}
                   </div>
@@ -1383,6 +1494,120 @@ export default function ServicesPage() {
             </div>
           </div>
         )}
+
+        {/* COLLECT PAYMENT & GENERATE RECEIPT MODAL */}
+        {paymentModalService && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+            <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-5 h-5 text-emerald-600" />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Collect Payment &amp; Generate Receipt
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      {paymentModalService.serviceNumber} • {paymentModalService.customerName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPaymentModalService(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1"
+                >
+                  <XCircle className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleRecordServicePayment} className="space-y-3.5">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Amount (₹) *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min="0.01"
+                      step="0.01"
+                      value={servicePayAmount}
+                      onChange={(e) => setServicePayAmount(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-brand-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Payment Method *
+                    </label>
+                    <select
+                      value={servicePayMethod}
+                      onChange={(e) => setServicePayMethod(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-brand-600"
+                    >
+                      <option value="CASH">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="BANK_TRANSFER">Bank Transfer</option>
+                      <option value="CHEQUE">Cheque</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Reference / UTR / Cheque # (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={servicePayRef}
+                    onChange={(e) => setServicePayRef(e.target.value)}
+                    placeholder="e.g. UPI transaction ID"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={servicePayNotes}
+                    onChange={(e) => setServicePayNotes(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-brand-600"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModalService(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={recordingServicePayment}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-sm disabled:opacity-50"
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>
+                      {recordingServicePayment ? "Recording..." : "Save & Generate Receipt"}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        <PaymentReceiptModal
+          open={showServiceReceiptModal}
+          receiptDoc={serviceReceiptDoc}
+          onClose={() => setShowServiceReceiptModal(false)}
+        />
       </div>
   );
 }
